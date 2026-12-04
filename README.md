@@ -1,0 +1,102 @@
+# BENZWELL AI — Autonomous AI Job Search & Application Platform
+
+> **"Upload Your Resume. Tell Us Your Dream Job. Let AI Find and Apply."**
+> *Your AI Job Hunter Works Every Day.*
+
+BENZWELL AI is a full-stack autonomous AI job discovery, matching, resume tailoring, application tracking, and Telegram reporting platform built with **Next.js App Router**, **TypeScript**, **Tailwind CSS**, **Supabase (Auth, PostgreSQL, Private Storage, RLS)**, **Groq / Google Gemini / OpenRouter AI Router**, **Cloudflare Workers & Cron Triggers**, and a **Manifest V3 Chrome Smart Apply Extension**.
+
+---
+
+## Core Architecture
+
+- **Authentication (`/register`, `/login`, `/forgot-password`)**: Supabase Auth with Full Name, Email, Mobile Number, and Password (no OTP, no Google login, no email verification gates).
+- **8-Step Onboarding Wizard (`/onboarding`)**:
+  - PDF/DOCX resume upload to private Supabase Storage + factual AI/deterministic JSON extraction (`unpdf` + `mammoth`).
+  - Conversational AI job description parser (`/api/ai/parse-preferences`).
+  - Dream company prioritization, multi-location + remote/hybrid/onsite rules, salary expectations, daily limits, and explicit automation consent.
+- **Modular Job Discovery Engine (`src/lib/jobs/`)**:
+  - Live public adapters for **Remotive**, **Arbeitnow**, **The Muse**, **Greenhouse Employer Boards**, **Lever Employer Boards**, and **Adzuna** (when API keys are set), plus custom Job URL importing.
+  - Normalized URL & `(source, source_job_id)` deduplication.
+- **Explainable Matching Engine (`src/lib/jobs/matcher.ts`)**:
+  - Scores 0–100 across skills, experience, education, location/remote fit, salary compatibility (tolerant of undisclosed salaries), and dream company priority.
+- **Truthful Application & Resume Studio (`src/lib/applications/engine.ts`)**:
+  - Never fabricates experience, degrees, or credentials.
+  - Generates job-tailored `.pdf` resumes (`pdf-lib`) in private `resume-versions` storage, personalized cover letters, and draft application answers flagging sensitive legal/eligibility questions for user confirmation.
+- **Centralized Telegram Integration (`/api/telegram/*`)**:
+  - Superadmin configures one centralized Telegram Bot Token.
+  - Users connect via real single-use SHA-256 hashed QR codes (`https://t.me/<BOT>?start=<TOKEN>`) or direct deep link.
+  - Supports `/start`, `/status`, `/report`, `/jobs`, `/applications`, `/pause`, `/resume`, `/help` and real DB-backed daily reports.
+- **Superadmin Control Plane (`/admin`)**:
+  - Manage Groq / Gemini / OpenRouter API keys (AES-256-GCM encrypted in `admin_settings`), models, priorities, Telegram webhook registration, job sources, user management, global pause switch, audit logs, and 10 live diagnostic test tools.
+- **Automation Infrastructure (`cloudflare-worker/` & `/api/cron/daily`)**:
+  - Cloudflare Worker Cron Triggers (`0 7 * * *` discovery, `0 20 * * *` Telegram reporting) + Cloudflare Queues with idempotency keys, task locking, retries, and dead-letter handling.
+- **BENZWELL AI Smart Apply Extension (`chrome-extension/`)**:
+  - Manifest V3 extension supporting Greenhouse & Lever autofill with explicit CAPTCHA detection and manual review.
+
+---
+
+## 1. Environment Setup
+
+Copy `.env.example` to `.env.local` and fill in your credentials:
+
+```bash
+cp .env.example .env.local
+```
+
+### Required Credentials
+- `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `SUPABASE_SERVICE_ROLE_KEY` (server-side only, never exposed to client)
+- `APP_ENCRYPTION_KEY` (32+ char random secret for AES-256-GCM encryption of admin-saved keys)
+- `SUPERADMIN_BOOTSTRAP_EMAIL` and/or `SUPERADMIN_BOOTSTRAP_SECRET`
+- `CRON_SECRET` / `WORKER_SHARED_SECRET`
+
+### Optional Credentials (can also be configured in Superadmin Panel)
+- `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`
+- `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`
+
+---
+
+## 2. Supabase Database & Storage Setup
+
+1. Create a Supabase project.
+2. In **Authentication -> Providers -> Email**, disable **Confirm email** so users log in immediately after registration (or keep `SUPABASE_SERVICE_ROLE_KEY` configured—`/api/auth/register` handles instant confirmation automatically).
+3. Open **Supabase SQL Editor** and execute the entire contents of:
+   - `supabase/migrations/001_initial_schema.sql`
+4. Verify that the private storage buckets `resumes` and `resume-versions` were created and RLS is active on all tables.
+
+---
+
+## 3. Local Development & Testing
+
+```bash
+npm install --legacy-peer-deps
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run dev
+```
+
+---
+
+## 4. Deployment
+
+### Next.js App (Vercel)
+1. Push repository to GitHub (private).
+2. Import into Vercel, set all environment variables from `.env.example`, and set `NEXT_PUBLIC_APP_URL` to your production Vercel URL.
+3. In Superadmin -> Telegram Config, click **Save Configuration** and **Register Webhook**.
+
+### Cloudflare Worker (Daily Scheduler & Queue)
+```bash
+cd cloudflare-worker
+npx wrangler queues create benzwell-job-tasks
+npx wrangler queues create benzwell-job-tasks-dlq
+npx wrangler secret put WORKER_SHARED_SECRET
+npx wrangler deploy
+```
+
+### Chrome Smart Apply Extension
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Click **Load unpacked** and select `chrome-extension/`.
+3. Sign in to BENZWELL AI in Chrome, open the extension popup, click **Sync Ready Applications & Profile**, and autofill supported Greenhouse/Lever forms.

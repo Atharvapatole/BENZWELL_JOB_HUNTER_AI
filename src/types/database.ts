@@ -1,0 +1,267 @@
+export type UserRole = "user" | "superadmin";
+export type AccountStatus = "active" | "suspended";
+
+export interface Profile {
+  id: string;
+  full_name: string;
+  email: string;
+  mobile: string;
+  role: UserRole;
+  account_status: AccountStatus;
+  automation_suspended: boolean;
+  onboarding_completed: boolean;
+  last_active_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StructuredWorkExperience {
+  company: string;
+  role: string;
+  duration: string;
+  location?: string;
+  highlights: string[];
+}
+
+export interface StructuredEducation {
+  institution: string;
+  degree: string;
+  field?: string;
+  year?: string;
+}
+
+export interface StructuredProject {
+  name: string;
+  description: string;
+  technologies: string[];
+}
+
+export interface StructuredResume {
+  full_name: string;
+  email: string;
+  phone: string;
+  location?: string;
+  summary: string;
+  skills: string[];
+  experience: StructuredWorkExperience[];
+  previous_companies: string[];
+  education: StructuredEducation[];
+  certifications: string[];
+  projects: StructuredProject[];
+  achievements: string[];
+  years_of_experience?: number;
+}
+
+export interface ResumeRecord {
+  id: string;
+  user_id: string;
+  original_file_path: string;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  extracted_content: string;
+  structured_resume: StructuredResume;
+  is_primary: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreferredLocation {
+  country: string;
+  state?: string;
+  city?: string;
+}
+
+export type RemotePreference = "any" | "remote" | "hybrid" | "onsite" | "international";
+
+export interface JobPreferences {
+  id: string;
+  user_id: string;
+  job_categories: string[];
+  job_titles: string[];
+  skills: string[];
+  dream_companies: string[];
+  priority_companies: string[];
+  search_only_dream_companies: boolean;
+  excluded_companies: string[];
+  excluded_categories: string[];
+  preferred_locations: PreferredLocation[];
+  remote_preference: RemotePreference;
+  experience_level: string;
+  minimum_salary: number | null;
+  maximum_salary: number | null;
+  currency: string;
+  salary_negotiable: boolean;
+  employment_types: string[];
+  notice_period: string;
+  custom_prompt: string;
+  daily_application_limit: number;
+  min_match_score: number;
+  auto_search_enabled: boolean;
+  auto_prepare_enabled: boolean;
+  auto_apply_enabled: boolean;
+  agent_active: boolean;
+  preferred_timezone: string;
+  search_schedule_time: string;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ApplicationMethod = "official_api" | "browser_extension" | "external_redirect";
+export type JobStatus = "active" | "expired" | "closed";
+
+export interface JobRecord {
+  id: string;
+  source: string;
+  source_job_id: string;
+  normalized_url: string;
+  title: string;
+  company: string;
+  company_website: string | null;
+  company_logo: string | null;
+  description: string;
+  requirements: string[];
+  location: string;
+  country: string | null;
+  is_remote: boolean;
+  salary: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  salary_currency: string | null;
+  job_type: string;
+  experience: string | null;
+  application_url: string;
+  application_method: ApplicationMethod;
+  posted_at: string | null;
+  discovered_at: string;
+  last_verified_at: string;
+  expires_at: string | null;
+  status: JobStatus;
+}
+
+export interface JobMatchRecord {
+  id: string;
+  user_id: string;
+  job_id: string;
+  match_score: number;
+  skills_score: number;
+  experience_score: number;
+  education_score: number;
+  location_score: number;
+  salary_score: number;
+  is_dream_company: boolean;
+  match_explanation: string;
+  matched_skills: string[];
+  missing_skills: string[];
+  created_at: string;
+  updated_at: string;
+  job?: JobRecord;
+}
+
+export const APPLICATION_STATUSES = [
+  "Discovered",
+  "Analysing",
+  "Matched",
+  "Preparing",
+  "Awaiting Approval",
+  "Ready to Apply",
+  "Applying",
+  "Applied",
+  "Application Failed",
+  "Manual Action Required",
+  "Interview",
+  "Rejected",
+  "Withdrawn",
+  "Offer Received",
+] as const;
+
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
+export interface PreparedAnswer {
+  question: string;
+  answer: string;
+  requires_user_review: boolean;
+}
+
+export interface ApplicationRecord {
+  id: string;
+  user_id: string;
+  job_id: string;
+  resume_version_id: string | null;
+  resume_version_path: string | null;
+  cover_letter: string;
+  prepared_answers: PreparedAnswer[];
+  application_status: ApplicationStatus;
+  submission_method: ApplicationMethod;
+  submission_reference: string | null;
+  confirmation_data: Record<string, unknown>;
+  error_message: string | null;
+  retry_count: number;
+  submitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+  job?: JobRecord;
+}
+
+export interface ApplicationLogRecord {
+  id: string;
+  application_id: string;
+  user_id: string;
+  event: string;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TelegramConnection {
+  id: string;
+  user_id: string;
+  telegram_chat_id: string | null;
+  telegram_username: string | null;
+  telegram_first_name: string | null;
+  connected: boolean;
+  connected_at: string | null;
+  disconnected_at: string | null;
+}
+
+export interface NotificationPreferences {
+  id: string;
+  user_id: string;
+  telegram_daily_enabled: boolean;
+  report_time: string;
+  timezone: string;
+  include_job_details: boolean;
+  include_failed_apps: boolean;
+  include_dream_companies: boolean;
+  include_stats: boolean;
+  instant_alerts_enabled: boolean;
+}
+
+export type AiProviderName = "openrouter" | "groq" | "gemini";
+
+export interface ProviderHealthRecord {
+  id: string;
+  provider: AiProviderName;
+  enabled: boolean;
+  priority: number;
+  default_model: string;
+  daily_request_limit: number;
+  status: "healthy" | "degraded" | "down" | "unconfigured";
+  last_checked_at: string | null;
+  avg_latency_ms: number;
+  error_count_today: number;
+  last_error: string | null;
+}
+
+export interface JobSourceConfigRecord {
+  id: string;
+  source_key: string;
+  display_name: string;
+  enabled: boolean;
+  rate_limit_per_min: number;
+  max_jobs_per_run: number;
+  config: Record<string, unknown>;
+  last_sync_at: string | null;
+  last_error: string | null;
+}

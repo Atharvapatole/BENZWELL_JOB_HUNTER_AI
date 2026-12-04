@@ -1,0 +1,21 @@
+name = "benzwell-ai-scheduler"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[triggers]
+# 07:00 UTC daily discovery & matching; 20:00 UTC daily Telegram job report
+crons = ["0 7 * * *", "0 20 * * *"]
+
+[[queues.producers]]
+binding = "JOB_QUEUE"
+queue = "benzwell-job-tasks"
+
+[[queues.consumers]]
+queue = "benzwell-job-tasks"
+max_batch_size = 5
+max_retries = 3
+dead_letter_queue = "benzwell-job-tasks-dlq"
+
+[vars]
+# Set APP_BASE_URL and WORKER_SHARED_SECRET via `wrangler secret put`
+APP_BASE_URL = "https://your-benzwell-app.vercel.app"

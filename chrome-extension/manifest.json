@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "BENZWELL AI Smart Apply",
+  "version": "1.0.0",
+  "description": "Assisted job application autofill using your verified BENZWELL AI profile, tailored cover letters, and explicit submission review.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": [
+    "https://boards.greenhouse.io/*",
+    "https://job-boards.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "http://localhost:3000/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "BENZWELL AI Smart Apply"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://jobs.lever.co/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

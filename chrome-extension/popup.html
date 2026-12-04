@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>BENZWELL AI Smart Apply</title>
+  <style>
+    body {
+      width: 360px;
+      margin: 0;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #060b18;
+      color: #f1f5f9;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #1e293b;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+    }
+    .brand { font-weight: 700; font-size: 15px; }
+    .brand span { color: #10b981; }
+    label { display: block; font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0b1324;
+      color: #f8fafc;
+      font-size: 12px;
+      margin-bottom: 10px;
+    }
+    button {
+      width: 100%;
+      padding: 9px 12px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+      margin-bottom: 8px;
+    }
+    .btn-primary { background: #10b981; color: #022c22; }
+    .btn-secondary { background: #1e293b; color: #f1f5f9; }
+    .status { font-size: 11px; color: #cbd5e1; background: #0b1324; border: 1px solid #1e293b; padding: 8px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">BENZWELL <span>AI</span> Smart Apply</div>
+    <small style="color:#10b981">MV3</small>
+  </div>
+
+  <label for="appUrl">BENZWELL AI Server URL</label>
+  <input id="appUrl" type="url" value="http://localhost:3000" />
+
+  <button id="loadBtn" class="btn-secondary">Sync Ready Applications & Profile</button>
+
+  <label for="appSelect">Prepared Application</label>
+  <select id="appSelect">
+    <option value="">Click Sync first...</option>
+  </select>
+
+  <button id="fillBtn" class="btn-primary">Autofill Application Form (Review First)</button>
+  <button id="confirmBtn" class="btn-secondary">Record Confirmed Submission</button>
+
+  <div id="statusBox" class="status">
+    Sign in to BENZWELL AI in your browser, then click Sync. Never bypasses CAPTCHAs or login gates.
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

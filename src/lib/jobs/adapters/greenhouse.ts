@@ -1,0 +1,91 @@
+import { stripHtml } from "@/lib/utils";
+import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
+
+const KNOWN_GREENHOUSE_SLUGS: Record<string, string> = {
+  stripe: "stripe",
+  cloudflare: "cloudflare",
+  databricks: "databricks",
+  figma: "figma",
+  discord: "discord",
+  airbnb: "airbnb",
+  notion: "notion",
+  anthropic: "anthropic",
+  robinhood: "robinhood",
+  coinbase: "coinbase",
+  dropbox: "dropbox",
+  gitlab: "gitlab",
+  vercel: "vercel",
+};
+
+interface GreenhouseJob {
+  id: number;
+  title: string;
+  absolute_url: string;
+  location?: { name: string };
+  updated_at?: string;
+  content?: string;
+}
+
+export const greenhouseAdapter: JobSourceAdapter = {
+  sourceKey: "greenhouse",
+  displayName: "Greenhouse Employer Career Boards",
+
+  async search(query: DiscoverySearchQuery): Promise<AdapterResult> {
+    const slugs = new Set<string>();
+    for (const c of query.dreamCompanies) {
+      const normalized = c.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!normalized) continue;
+      slugs.add(KNOWN_GREENHOUSE_SLUGS[normalized] || normalized);
+    }
+    if (slugs.size === 0) {
+      slugs.add("cloudflare");
+      slugs.add("stripe");
+      slugs.add("databricks");
+    }
+
+    const jobs: DiscoveredJobInput[] = [];
+    const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
+
+    for (const slug of Array.from(slugs).slice(0, 4)) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(
+          `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(slug)}/jobs?content=true`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) continue;
+        const json = (await res.json()) as { jobs?: GreenhouseJob[] };
+        const matched = (json.jobs || []).filter((j) => {
+          if (kws.length === 0) return true;
+          const hay = `${j.title} ${j.location?.name || ""}`.toLowerCase();
+          return kws.some((kw) => hay.includes(kw));
+        });
+
+        for (const j of (matched.length > 0 ? matched : json.jobs || []).slice(0, 10)) {
+          const loc = j.location?.name || "Unspecified";
+          jobs.push({
+            source: "greenhouse",
+            source_job_id: `${slug}-${j.id}`,
+            title: j.title,
+            company: slug.charAt(0).toUpperCase() + slug.slice(1),
+            description: stripHtml(j.content || "").slice(0, 6000),
+            location: loc,
+            is_remote: loc.toLowerCase().includes("remote"),
+            job_type: "Full-time",
+            application_url: j.absolute_url,
+            application_method: "browser_extension",
+            posted_at: j.updated_at ? new Date(j.updated_at).toISOString() : null,
+            raw_metadata: { boardSlug: slug },
+          });
+        }
+      } catch {
+        // Ignore individual company board timeouts/non-Greenhouse slugs
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return { source: "greenhouse", jobs: jobs.slice(0, query.limit) };
+  },
+};
