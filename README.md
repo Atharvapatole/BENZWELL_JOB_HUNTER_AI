@@ -66,7 +66,7 @@ cp .env.example .env.local
    - `https://your-production-domain.vercel.app/auth/callback`
 4. Open **Supabase SQL Editor** and execute the migrations **strictly in order**:
    1. `supabase/migrations/001_initial_schema.sql` (tables, indexes, triggers, seed configs)
-   2. `supabase/migrations/002_storage_setup.sql` (private `resumes` and `resume-versions` buckets + user-isolated Storage RLS policies)
+   2. `supabase/migrations/002_storage_setup.sql` (creates private `resumes` and `resume-versions` buckets; if `NOTICE` indicates `storage.objects` policies were skipped, add the 4 policies in **Supabase Dashboard -> Storage -> Policies** using `auth.uid()::text = (storage.foldername(name))[1]`)
    3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
 5. **Provision Superadmin (`info@benzwell.in`)** securely server-side:
    ```bash

@@ -200,11 +200,12 @@ describe("BENZWELL AI SQL Migration Ordering & Dependency Safety", () => {
     expect(firstRefAny).toBe(m1.indexOf("public.profiles", profilesCreateIdx));
     expect(firstRefAfterCreate).toBeGreaterThan(profilesCreateIdx);
 
-    // 002 must create private resumes & resume-versions buckets
+    // 002 must create private resumes & resume-versions buckets without ALTER TABLE storage.objects
     expect(m2).toContain("'resumes'");
     expect(m2).toContain("'resume-versions'");
     expect(m2).toContain("FALSE");
     expect(m2).toContain("storage.foldername(name)");
+    expect(m2).not.toMatch(/^\s*ALTER\s+TABLE\s+storage\.objects/im);
 
     // 003 must define is_superadmin(), role escalation trigger, and RLS policies
     expect(m3).toContain("CREATE OR REPLACE FUNCTION public.is_superadmin()");
