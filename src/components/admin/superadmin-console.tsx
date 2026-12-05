@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, Input, Switch } from "@/components/ui/primitives";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
+import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { formatRelativeDate } from "@/lib/utils";
 import type { JobSourceConfigRecord, ProviderHealthRecord } from "@/types/database";
 
@@ -102,13 +103,6 @@ export function SuperadminConsole() {
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Provider form edits
-  const [providerKeysInput, setProviderKeysInput] = useState<Record<string, string>>({});
-  const [providerModels, setProviderModels] = useState<Record<string, string>>({});
-  const [providerPriorities, setProviderPriorities] = useState<Record<string, number>>({});
-  const [providerLimits, setProviderLimits] = useState<Record<string, number>>({});
-  const [providerEnabled, setProviderEnabled] = useState<Record<string, boolean>>({});
-
   // Telegram form
   const [tgToken, setTgToken] = useState("");
   const [tgUsername, setTgUsername] = useState("");
@@ -134,20 +128,6 @@ export function SuperadminConsole() {
       if (ovRes.ok) {
         const ov: AdminOverview = await ovRes.json();
         setOverview(ov);
-        const m: Record<string, string> = {};
-        const p: Record<string, number> = {};
-        const l: Record<string, number> = {};
-        const e: Record<string, boolean> = {};
-        for (const ph of ov.providerHealth) {
-          m[ph.provider] = ph.default_model;
-          p[ph.provider] = ph.priority;
-          l[ph.provider] = ph.daily_request_limit;
-          e[ph.provider] = ph.enabled;
-        }
-        setProviderModels(m);
-        setProviderPriorities(p);
-        setProviderLimits(l);
-        setProviderEnabled(e);
         setTgUsername(ov.telegram.botUsername || "");
         const ga = ov.globalAutomation || {};
         setGlobalPause(Boolean(ga.global_pause));
@@ -168,30 +148,6 @@ export function SuperadminConsole() {
   useEffect(() => {
     loadData();
   }, [loadData]);
-
-  async function saveProvider(provider: string) {
-    const res = await fetch("/api/admin/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        section: "ai_provider",
-        provider,
-        enabled: providerEnabled[provider] ?? true,
-        priority: providerPriorities[provider] ?? 1,
-        default_model: providerModels[provider] ?? "",
-        daily_request_limit: providerLimits[provider] ?? 500,
-        api_key: providerKeysInput[provider] || "",
-      }),
-    });
-    if (res.ok) {
-      toast.success(`${provider.toUpperCase()} configuration saved.`);
-      setProviderKeysInput((prev) => ({ ...prev, [provider]: "" }));
-      loadData();
-    } else {
-      const d = await res.json();
-      toast.error(d.error || "Failed to save provider.");
-    }
-  }
 
   async function saveGlobalAutomation() {
     const res = await fetch("/api/admin/settings", {
@@ -335,90 +291,13 @@ export function SuperadminConsole() {
           </div>
         )}
 
-        {/* AI PROVIDERS */}
+        {/* AI PROVIDERS & DYNAMIC MODEL DISCOVERY */}
         {tab === "ai" && (
-          <div className="grid gap-5 lg:grid-cols-3">
-            {overview.providerHealth.map((ph) => {
-              const keyInfo = overview.providerKeysMasked[ph.provider];
-              return (
-                <Card key={ph.provider}>
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <CardTitle className="uppercase">{ph.provider}</CardTitle>
-                      <Badge variant={keyInfo?.configured ? "emerald" : "amber"}>
-                        {keyInfo?.configured ? `Key: ${keyInfo.masked}` : "Unconfigured"}
-                      </Badge>
-                    </div>
-                    <CardDescription>
-                      Status: {ph.status} • Avg latency: {ph.avg_latency_ms}ms
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span>Enabled</span>
-                      <Switch
-                        checked={providerEnabled[ph.provider] ?? ph.enabled}
-                        onCheckedChange={(v) =>
-                          setProviderEnabled((prev) => ({ ...prev, [ph.provider]: v }))
-                        }
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label>New API Key (leave blank to keep existing)</label>
-                      <Input
-                        type="password"
-                        placeholder="Paste secret key..."
-                        value={providerKeysInput[ph.provider] || ""}
-                        onChange={(e) =>
-                          setProviderKeysInput((prev) => ({ ...prev, [ph.provider]: e.target.value }))
-                        }
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label>Default Model ID</label>
-                      <Input
-                        value={providerModels[ph.provider] ?? ph.default_model}
-                        onChange={(e) =>
-                          setProviderModels((prev) => ({ ...prev, [ph.provider]: e.target.value }))
-                        }
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="space-y-1">
-                        <label>Priority (1=First)</label>
-                        <Input
-                          type="number"
-                          value={providerPriorities[ph.provider] ?? ph.priority}
-                          onChange={(e) =>
-                            setProviderPriorities((prev) => ({
-                              ...prev,
-                              [ph.provider]: Number(e.target.value),
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label>Daily Limit</label>
-                        <Input
-                          type="number"
-                          value={providerLimits[ph.provider] ?? ph.daily_request_limit}
-                          onChange={(e) =>
-                            setProviderLimits((prev) => ({
-                              ...prev,
-                              [ph.provider]: Number(e.target.value),
-                            }))
-                          }
-                        />
-                      </div>
-                    </div>
-                    <Button className="w-full" onClick={() => saveProvider(ph.provider)}>
-                      Save {ph.provider.toUpperCase()}
-                    </Button>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+          <AiProvidersPanel
+            providerHealth={overview.providerHealth}
+            providerKeysMasked={overview.providerKeysMasked}
+            onReloadOverview={loadData}
+          />
         )}
 
         {/* TELEGRAM CONFIG */}
@@ -658,9 +537,16 @@ export function SuperadminConsole() {
               </CardHeader>
               <CardContent className="space-y-2 max-h-96 overflow-y-auto text-xs">
                 {overview.logs.aiUsage.map((l, idx) => (
-                  <div key={idx} className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 flex justify-between">
-                    <span>{String(l.provider)} • {String(l.operation)} ({String(l.latency_ms)}ms)</span>
-                    <Badge variant={l.success ? "emerald" : "rose"}>{l.success ? "OK" : "Err"}</Badge>
+                  <div key={idx} className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-1">
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="font-semibold truncate">
+                        {String(l.provider)} • {String(l.model || "")} • {String(l.operation)} ({String(l.latency_ms)}ms)
+                      </span>
+                      <Badge variant={l.success ? "emerald" : "rose"}>{l.success ? "OK" : "Err"}</Badge>
+                    </div>
+                    {Boolean(l.error_message) && (
+                      <p className="text-[11px] text-rose-500 break-words">{String(l.error_message)}</p>
+                    )}
                   </div>
                 ))}
               </CardContent>

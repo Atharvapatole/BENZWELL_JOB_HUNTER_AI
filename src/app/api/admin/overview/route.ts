@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth/admin-guard";
 import { maskSecret } from "@/lib/crypto";
-import { loadProviderConfigs } from "@/lib/ai/router";
+import { loadProviderConfigs, loadRoutingConfig } from "@/lib/ai/router";
 import { getTelegramConfig } from "@/lib/telegram/service";
 
 export async function GET() {
@@ -34,6 +34,7 @@ export async function GET() {
     { data: recentReports },
     providerConfigs,
     telegramCfg,
+    aiRoutingConfig,
   ] = await Promise.all([
     admin.from("profiles").select("*", { count: "exact", head: true }),
     admin.from("profiles").select("*", { count: "exact", head: true }).eq("account_status", "active"),
@@ -55,6 +56,7 @@ export async function GET() {
     admin.from("telegram_reports").select("*").order("created_at", { ascending: false }).limit(20),
     loadProviderConfigs(),
     getTelegramConfig(),
+    loadRoutingConfig(),
   ]);
 
   const maskedKeys: Record<string, { configured: boolean; masked: string }> = {};
@@ -92,6 +94,7 @@ export async function GET() {
     },
     jobSources: jobSources || [],
     globalAutomation: globalSettingsRow?.setting_value || {},
+    aiRoutingConfig,
     logs: {
       aiUsage: recentUsage || [],
       aiTasks: recentTasks || [],

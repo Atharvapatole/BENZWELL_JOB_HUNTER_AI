@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth/admin-guard";
-import { callAiText } from "@/lib/ai/router";
+import { callAiText, loadProviderConfigs, refreshProviderCatalog } from "@/lib/ai/router";
 import { callTelegramApi, getTelegramConfig } from "@/lib/telegram/service";
 import { remotiveAdapter } from "@/lib/jobs/adapters/remotive";
 import { parseResumeWithAi } from "@/lib/resume/parser";
@@ -17,6 +17,8 @@ export async function POST(request: Request) {
 
   try {
     if (target === "openrouter" || target === "groq" || target === "gemini") {
+      const configs = await loadProviderConfigs();
+      const discovery = await refreshProviderCatalog(target, configs);
       const res = await callAiText({
         userId,
         operation: `admin_test_${target}`,
@@ -29,7 +31,9 @@ export async function POST(request: Request) {
         target,
         ok: res.ok && res.provider === target,
         latencyMs: Date.now() - start,
-        details: res.ok ? `Responded via ${res.provider} (${res.model})` : res.error,
+        details: res.ok
+          ? `Connected (${discovery.freeCount} free / ${discovery.availableCount} total models). Test generated via ${res.provider}:${res.model}`
+          : `Catalog (${discovery.availableCount} models): ${res.error}`,
         error: res.ok ? null : res.error,
         testedAt: new Date().toISOString(),
       });

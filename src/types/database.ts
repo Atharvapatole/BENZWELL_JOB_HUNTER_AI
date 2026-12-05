@@ -249,6 +249,10 @@ export interface ProviderHealthRecord {
   daily_request_limit: number;
   status: "healthy" | "degraded" | "down" | "unconfigured";
   last_checked_at: string | null;
+  last_discovery_at?: string | null;
+  available_models_count?: number;
+  free_models_count?: number;
+  failed_models_count?: number;
   avg_latency_ms: number;
   error_count_today: number;
   last_error: string | null;

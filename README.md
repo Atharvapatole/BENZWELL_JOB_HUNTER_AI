@@ -68,6 +68,7 @@ cp .env.example .env.local
    1. `supabase/migrations/001_initial_schema.sql` (tables, indexes, triggers, seed configs)
    2. `supabase/migrations/002_storage_setup.sql` (creates private `resumes` and `resume-versions` buckets; if `NOTICE` indicates `storage.objects` policies were skipped, add the 4 policies in **Supabase Dashboard -> Storage -> Policies** using `auth.uid()::text = (storage.foldername(name))[1]`)
    3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
+   4. `supabase/migrations/004_ai_model_discovery.sql` (dynamic AI model catalogue `ai_models`, task routing `ai_task_preferences`, and `FREE MODE` routing policy)
 5. **Superadmin Panel (`/admin`)**:
    - Opens directly at `/admin` without requiring user-account creation or login.
    - For production security, protect `/admin` at your network/deployment edge (for example, Vercel Deployment Protection or Cloudflare Access).
