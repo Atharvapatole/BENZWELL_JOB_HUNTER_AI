@@ -8,7 +8,7 @@ import { callTelegramApi, getTelegramConfig } from "@/lib/telegram/service";
 export async function POST(request: Request) {
   const guard = await requireSuperadmin();
   if (!guard.ok) return guard.response;
-  const { admin, user } = guard;
+  const { admin, userId } = guard;
 
   const body = await request.json();
   const action = String(body.action || "");
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
           webhook_secret: encryptSecret(webhookSecret),
         },
         is_secret: true,
-        updated_by: user.id,
+        updated_by: userId,
       },
       { onConflict: "setting_key" }
     );
@@ -60,14 +60,14 @@ export async function POST(request: Request) {
           last_webhook_activity: currentCfg.lastWebhookActivity,
         },
         is_secret: false,
-        updated_by: user.id,
+        updated_by: userId,
       },
       { onConflict: "setting_key" }
     );
 
     await writeAuditLog({
-      userId: user.id,
-      actorId: user.id,
+      userId,
+      actorId: userId,
       action: "admin.telegram_saved",
       metadata: { botUsername },
     });
@@ -120,7 +120,7 @@ export async function POST(request: Request) {
           last_webhook_activity: currentCfg.lastWebhookActivity,
         },
         is_secret: false,
-        updated_by: user.id,
+        updated_by: userId,
       },
       { onConflict: "setting_key" }
     );
@@ -142,7 +142,7 @@ export async function POST(request: Request) {
           last_webhook_activity: null,
         },
         is_secret: false,
-        updated_by: user.id,
+        updated_by: userId,
       },
       { onConflict: "setting_key" }
     );

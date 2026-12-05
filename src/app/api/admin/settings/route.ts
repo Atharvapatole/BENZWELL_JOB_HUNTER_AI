@@ -6,7 +6,7 @@ import { writeAuditLog } from "@/lib/supabase/admin";
 export async function POST(request: Request) {
   const guard = await requireSuperadmin();
   if (!guard.ok) return guard.response;
-  const { admin, user } = guard;
+  const { admin, userId } = guard;
 
   const body = await request.json();
   const section = String(body.section || "");
@@ -42,15 +42,15 @@ export async function POST(request: Request) {
           setting_key: "ai_provider_keys",
           setting_value: current,
           is_secret: true,
-          updated_by: user.id,
+          updated_by: userId,
         },
         { onConflict: "setting_key" }
       );
     }
 
     await writeAuditLog({
-      userId: user.id,
-      actorId: user.id,
+      userId,
+      actorId: userId,
       action: `admin.ai_provider_updated.${provider}`,
     });
 
@@ -63,15 +63,15 @@ export async function POST(request: Request) {
         setting_key: "global_automation",
         setting_value: body.settings || {},
         is_secret: false,
-        updated_by: user.id,
+        updated_by: userId,
       },
       { onConflict: "setting_key" }
     );
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
     await writeAuditLog({
-      userId: user.id,
-      actorId: user.id,
+      userId,
+      actorId: userId,
       action: "admin.global_automation_updated",
       metadata: body.settings || {},
     });

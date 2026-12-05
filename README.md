@@ -68,13 +68,9 @@ cp .env.example .env.local
    1. `supabase/migrations/001_initial_schema.sql` (tables, indexes, triggers, seed configs)
    2. `supabase/migrations/002_storage_setup.sql` (creates private `resumes` and `resume-versions` buckets; if `NOTICE` indicates `storage.objects` policies were skipped, add the 4 policies in **Supabase Dashboard -> Storage -> Policies** using `auth.uid()::text = (storage.foldername(name))[1]`)
    3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
-5. **Provision Superadmin (`info@benzwell.in`)** securely server-side:
-   ```bash
-   set SUPERADMIN_EMAIL=info@benzwell.in
-   set SUPERADMIN_INITIAL_PASSWORD=YourStrongPassword123
-   node scripts/setup-superadmin.mjs
-   ```
-   There is no public Superadmin login screen. Sign in via `/login` with your promoted Superadmin credentials and click **Superadmin Panel** in the dashboard sidebar (or visit `/admin`). Non-superadmin users are automatically redirected to `/dashboard`.
+5. **Superadmin Panel (`/admin`)**:
+   - Opens directly at `/admin` without requiring user-account creation or login.
+   - For production security, protect `/admin` at your network/deployment edge (for example, Vercel Deployment Protection or Cloudflare Access).
 
 ---
 

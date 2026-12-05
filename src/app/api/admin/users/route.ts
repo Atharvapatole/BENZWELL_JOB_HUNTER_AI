@@ -40,7 +40,7 @@ export async function GET() {
 export async function PATCH(request: Request) {
   const guard = await requireSuperadmin();
   if (!guard.ok) return guard.response;
-  const { admin, user } = guard;
+  const { admin, userId } = guard;
 
   const body = await request.json();
   const targetUserId = String(body.userId || "");
@@ -77,7 +77,7 @@ export async function PATCH(request: Request) {
 
   await writeAuditLog({
     userId: targetUserId,
-    actorId: user.id,
+    actorId: userId,
     action: "admin.user_updated",
     metadata: body,
   });

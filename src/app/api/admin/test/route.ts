@@ -9,7 +9,7 @@ import { scoreJobMatch } from "@/lib/jobs/matcher";
 export async function POST(request: Request) {
   const guard = await requireSuperadmin();
   if (!guard.ok) return guard.response;
-  const { admin, user } = guard;
+  const { admin, userId } = guard;
 
   const body = await request.json();
   const target = String(body.target || "");
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   try {
     if (target === "openrouter" || target === "groq" || target === "gemini") {
       const res = await callAiText({
-        userId: user.id,
+        userId,
         operation: `admin_test_${target}`,
         preferredProvider: target,
         systemPrompt: "Respond with the single word OK.",
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
     if (target === "resume_extraction") {
       const parsed = await parseResumeWithAi({
         rawText: "Jane Doe\njane@example.com\nSoftware Engineer with 4 years of React, TypeScript, and Node.js experience.",
-        userId: user.id,
+        userId: userId ?? undefined,
       });
       return NextResponse.json({
         target,

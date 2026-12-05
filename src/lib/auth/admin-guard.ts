@@ -3,18 +3,6 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export async function requireSuperadmin() {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
-    return { ok: false as const, response: NextResponse.json({ error: "Supabase not configured" }, { status: 503 }) };
-  }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    return { ok: false as const, response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
-  }
-
   const admin = getSupabaseAdminClient();
   if (!admin) {
     return {
@@ -26,18 +14,16 @@ export async function requireSuperadmin() {
     };
   }
 
-  const { data: profile } = await admin
-    .from("profiles")
-    .select("id, email, role, account_status")
-    .eq("id", user.id)
-    .single();
-
-  if (!profile || profile.role !== "superadmin" || profile.account_status !== "active") {
-    return {
-      ok: false as const,
-      response: NextResponse.json({ error: "Forbidden: Superadmin access required." }, { status: 403 }),
-    };
+  let actorUserId: string | null = null;
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getUser();
+      actorUserId = data.user?.id ?? null;
+    }
+  } catch {
+    actorUserId = null;
   }
 
-  return { ok: true as const, user, profile, admin };
+  return { ok: true as const, userId: actorUserId, admin };
 }

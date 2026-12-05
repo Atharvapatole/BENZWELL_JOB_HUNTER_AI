@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Activity,
   ArrowLeft,
@@ -98,7 +97,6 @@ const TEST_TARGETS = [
 ];
 
 export function SuperadminConsole() {
-  const router = useRouter();
   const [tab, setTab] = useState<"overview" | "ai" | "telegram" | "sources" | "users" | "logs" | "tests">("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
@@ -291,17 +289,6 @@ export function SuperadminConsole() {
                 <ArrowLeft className="h-3.5 w-3.5" /> User Dashboard
               </Button>
             </Link>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                await fetch("/api/auth/logout", { method: "POST" });
-                router.push("/login");
-                router.refresh();
-              }}
-            >
-              Sign Out
-            </Button>
             <ThemeToggle />
           </div>
         </div>
