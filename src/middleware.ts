@@ -1,14 +1,14 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED_PREFIXES = ["/dashboard", "/onboarding", "/admin"];
-const AUTH_PAGES = ["/login", "/register"];
+const USER_PROTECTED_PREFIXES = ["/dashboard", "/onboarding"];
+const ADMIN_AUTH_PAGES = ["/admin/login", "/admin/reset-password"];
+const USER_AUTH_PAGES = ["/login", "/register"];
 
 export async function middleware(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-  // If Supabase is not configured yet, allow rendering setup guidance without crashing
   if (!supabaseUrl || !supabaseAnonKey || !supabaseUrl.startsWith("https://")) {
     return NextResponse.next();
   }
@@ -41,19 +41,32 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
-  const isProtected = PROTECTED_PREFIXES.some((prefix) =>
+  const isAdminAuthPage = ADMIN_AUTH_PAGES.some((prefix) =>
     pathname.startsWith(prefix)
   );
-  const isAuthPage = AUTH_PAGES.some((prefix) => pathname.startsWith(prefix));
+  const isAdminProtected = pathname.startsWith("/admin") && !isAdminAuthPage;
+  const isUserProtected = USER_PROTECTED_PREFIXES.some((prefix) =>
+    pathname.startsWith(prefix)
+  );
+  const isUserAuthPage = USER_AUTH_PAGES.some((prefix) =>
+    pathname.startsWith(prefix)
+  );
 
-  if (isProtected && !user) {
+  // Protect /admin/* separately from normal user login
+  if (isAdminProtected && !user) {
+    const adminLoginUrl = request.nextUrl.clone();
+    adminLoginUrl.pathname = "/admin/login";
+    return NextResponse.redirect(adminLoginUrl);
+  }
+
+  if (isUserProtected && !user) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  if (isAuthPage && user) {
+  if (isUserAuthPage && user) {
     const dashUrl = request.nextUrl.clone();
     dashUrl.pathname = "/dashboard";
     return NextResponse.redirect(dashUrl);
@@ -64,6 +77,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/telegram/webhook|api/cron|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/telegram/webhook|api/cron|auth/callback|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

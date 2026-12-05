@@ -58,7 +58,7 @@ export default function HomePage() {
             <a href="#features" className="hover:text-emerald-500 transition">Capabilities</a>
             <a href="#workflow" className="hover:text-emerald-500 transition">How It Works</a>
             <Link href="/dashboard" className="hover:text-emerald-500 transition">Dashboard</Link>
-            <Link href="/admin" className="hover:text-emerald-500 transition">Superadmin</Link>
+            <Link href="/admin/login" className="hover:text-emerald-500 transition">Superadmin</Link>
           </nav>
           <div className="flex items-center gap-2.5">
             <ThemeToggle />

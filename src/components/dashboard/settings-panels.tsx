@@ -20,6 +20,7 @@ export function ResumeStudioPanel({
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   async function handleUpload(file: File) {
     setUploading(true);
@@ -39,6 +40,38 @@ export function ResumeStudioPanel({
     }
   }
 
+  async function handleDownloadSigned(id: string) {
+    setBusyId(id);
+    try {
+      const res = await fetch(`/api/resumes/${id}`);
+      const data = await res.json();
+      if (!res.ok || !data.signedUrl) {
+        toast.error(data.error || "Unable to generate secure signed download link.");
+        return;
+      }
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!window.confirm("Delete this resume from your private storage?")) return;
+    setBusyId(id);
+    try {
+      const res = await fetch(`/api/resumes/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const d = await res.json();
+        toast.error(d.error || "Delete failed");
+        return;
+      }
+      toast.success("Resume deleted.");
+      onRefresh();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <Card>
@@ -46,7 +79,7 @@ export function ResumeStudioPanel({
           <div>
             <CardTitle>Resume Studio</CardTitle>
             <CardDescription>
-              Upload PDF/DOCX base resumes. BENZWELL AI creates job-specific tailored PDF versions without fabricating facts.
+              Upload PDF/DOCX base resumes. Stored privately with user-isolated signed access.
             </CardDescription>
           </div>
           <div>
@@ -74,15 +107,33 @@ export function ResumeStudioPanel({
               return (
                 <div
                   key={r.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2"
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <FileText className="h-4 w-4 text-emerald-500" />
                       <span className="font-semibold text-sm">{r.file_name}</span>
                       {r.is_primary && <Badge variant="emerald">Primary</Badge>}
                     </div>
-                    <span className="text-xs text-slate-500">{formatRelativeDate(r.created_at)}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500">{formatRelativeDate(r.created_at)}</span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        loading={busyId === r.id}
+                        onClick={() => handleDownloadSigned(r.id)}
+                      >
+                        <Download className="h-3.5 w-3.5" /> View / Download
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        loading={busyId === r.id}
+                        onClick={() => handleDelete(r.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
                   {sr?.summary && <p className="text-xs text-slate-600 dark:text-slate-300">{sr.summary}</p>}
                   {sr?.skills && sr.skills.length > 0 && (

@@ -16,7 +16,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge, Input, Select, Switch } from "@/components/ui/primitives";
+import { Badge, Input, Select } from "@/components/ui/primitives";
 import { formatRelativeDate } from "@/lib/utils";
 import type { JobMatchRecord } from "@/types/database";
 
@@ -51,7 +51,7 @@ export function JobsPanel({
   // Filters
   const [searchQ, setSearchQ] = useState("");
   const [minScore, setMinScore] = useState("0");
-  const [dreamOnly, setDreamOnly] = useState(mode === "dream");
+  const [dreamOnly, setDreamOnly] = useState(false);
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [sort, setSort] = useState("score");
 
@@ -63,7 +63,6 @@ export function JobsPanel({
   const [newCompany, setNewCompany] = useState("");
   const [localDream, setLocalDream] = useState(dreamCompanies);
   const [localPriority, setLocalPriority] = useState(priorityCompanies);
-  const [localOnlyDream, setLocalOnlyDream] = useState(searchOnlyDream);
 
   // Selected match details
   const [selectedMatch, setSelectedMatch] = useState<EnrichedMatch | null>(null);
@@ -72,9 +71,14 @@ export function JobsPanel({
     queueMicrotask(() => {
       setLocalDream(dreamCompanies);
       setLocalPriority(priorityCompanies);
-      setLocalOnlyDream(searchOnlyDream);
     });
   }, [dreamCompanies, priorityCompanies, searchOnlyDream]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      setDreamOnly(false);
+    });
+  }, [mode]);
 
   async function loadMatches() {
     try {
@@ -192,7 +196,7 @@ export function JobsPanel({
                   await onSaveDreamSettings({
                     dream_companies: next,
                     priority_companies: localPriority,
-                    search_only_dream_companies: localOnlyDream,
+                    search_only_dream_companies: false,
                   });
                 }}
               >
@@ -218,7 +222,7 @@ export function JobsPanel({
                         await onSaveDreamSettings({
                           dream_companies: localDream,
                           priority_companies: nextP,
-                          search_only_dream_companies: localOnlyDream,
+                          search_only_dream_companies: false,
                         });
                       }}
                     >
@@ -235,7 +239,7 @@ export function JobsPanel({
                         await onSaveDreamSettings({
                           dream_companies: nextD,
                           priority_companies: nextP,
-                          search_only_dream_companies: localOnlyDream,
+                          search_only_dream_companies: false,
                         });
                       }}
                     >
@@ -246,22 +250,11 @@ export function JobsPanel({
               })}
             </div>
 
-            <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
-              <div>
-                <p className="text-sm font-medium">Search Only Dream Companies</p>
-                <p className="text-xs text-slate-500">Restrict automated discovery exclusively to companies above.</p>
-              </div>
-              <Switch
-                checked={localOnlyDream}
-                onCheckedChange={async (v) => {
-                  setLocalOnlyDream(v);
-                  await onSaveDreamSettings({
-                    dream_companies: localDream,
-                    priority_companies: localPriority,
-                    search_only_dream_companies: v,
-                  });
-                }}
-              />
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-xs text-slate-600 dark:text-slate-300">
+              <p className="font-semibold text-emerald-500">All-Company Discovery Active</p>
+              <p className="mt-0.5">
+                Dream Companies are prioritized and badged as <strong>DREAM COMPANY</strong> without restricting discovery from other suitable employers.
+              </p>
             </div>
           </CardContent>
         </Card>
@@ -392,7 +385,11 @@ export function JobsPanel({
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {m.is_dream_company && <Badge variant="amber">Dream Company</Badge>}
+                    {m.is_dream_company && (
+                      <Badge variant="amber" className="font-bold tracking-wide">
+                        ★ DREAM COMPANY
+                      </Badge>
+                    )}
                     <Badge variant="slate">{job.source}</Badge>
                     {m.application && (
                       <Badge variant="emerald">{m.application.application_status}</Badge>

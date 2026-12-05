@@ -20,16 +20,14 @@ export async function POST(request: Request) {
   const body = await request.json();
   const secret = String(body.secret || "");
   const expectedSecret = process.env.SUPERADMIN_BOOTSTRAP_SECRET || "";
-  const expectedEmail = process.env.SUPERADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase() || "";
 
-  const emailAllowed = Boolean(expectedEmail && user.email?.toLowerCase() === expectedEmail);
   const secretAllowed = Boolean(expectedSecret && secret && timingSafeEqualStr(secret, expectedSecret));
 
-  if (!emailAllowed && !secretAllowed) {
+  if (!secretAllowed) {
     return NextResponse.json(
       {
         error:
-          "Invalid bootstrap credentials. Set SUPERADMIN_BOOTSTRAP_EMAIL or SUPERADMIN_BOOTSTRAP_SECRET in .env.local.",
+          "Invalid or missing SUPERADMIN_BOOTSTRAP_SECRET. Superadmin promotion requires a valid server-side secret.",
       },
       { status: 403 }
     );

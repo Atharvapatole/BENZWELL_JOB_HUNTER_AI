@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import { describe, expect, it, beforeAll } from "vitest";
 import { decryptSecret, encryptSecret, generateSecureToken, hashToken, maskSecret, timingSafeEqualStr } from "@/lib/crypto";
 import { normalizeUrl, sanitizeErrorMessage, stripHtml } from "@/lib/utils";
@@ -168,5 +170,124 @@ describe("BENZWELL AI Resume & AI JSON Utilities", () => {
     expect(checkRateLimit(key, 2, 60000).allowed).toBe(true);
     expect(checkRateLimit(key, 2, 60000).allowed).toBe(true);
     expect(checkRateLimit(key, 2, 60000).allowed).toBe(false);
+  });
+});
+
+describe("BENZWELL AI SQL Migration Ordering & Dependency Safety", () => {
+  it("creates public.profiles before any function, FK, or policy references it", () => {
+    const m1 = fs.readFileSync(
+      path.resolve(process.cwd(), "supabase/migrations/001_initial_schema.sql"),
+      "utf8"
+    );
+    const m2 = fs.readFileSync(
+      path.resolve(process.cwd(), "supabase/migrations/002_storage_setup.sql"),
+      "utf8"
+    );
+    const m3 = fs.readFileSync(
+      path.resolve(process.cwd(), "supabase/migrations/003_security_policies.sql"),
+      "utf8"
+    );
+
+    const profilesCreateIdx = m1.indexOf("CREATE TABLE IF NOT EXISTS public.profiles");
+    expect(profilesCreateIdx).toBeGreaterThan(-1);
+
+    // 001 must NOT define is_superadmin() or RLS policies before profiles
+    expect(m1.includes("CREATE OR REPLACE FUNCTION public.is_superadmin")).toBe(false);
+
+    // Every reference to public.profiles inside 001 must appear AFTER CREATE TABLE public.profiles
+    const firstRefAfterCreate = m1.indexOf("public.profiles", profilesCreateIdx + 10);
+    const firstRefAny = m1.indexOf("public.profiles");
+    expect(firstRefAny).toBe(m1.indexOf("public.profiles", profilesCreateIdx));
+    expect(firstRefAfterCreate).toBeGreaterThan(profilesCreateIdx);
+
+    // 002 must create private resumes & resume-versions buckets
+    expect(m2).toContain("'resumes'");
+    expect(m2).toContain("'resume-versions'");
+    expect(m2).toContain("FALSE");
+    expect(m2).toContain("storage.foldername(name)");
+
+    // 003 must define is_superadmin(), role escalation trigger, and RLS policies
+    expect(m3).toContain("CREATE OR REPLACE FUNCTION public.is_superadmin()");
+    expect(m3).toContain("prevent_role_self_escalation");
+    expect(m3).toContain("ENABLE ROW LEVEL SECURITY");
+  });
+});
+
+describe("BENZWELL AI Dream Companies Non-Restrictive Matching", () => {
+  it("never sacrifices role relevance just because a company is a dream company", () => {
+    const relevantNonDream = scoreJobMatch({
+      job: {
+        title: "Frontend Developer",
+        company: "Acme Tech",
+        description: "React TypeScript Next.js Tailwind CSS frontend role",
+        requirements: ["React", "TypeScript", "Next.js"],
+        location: "Remote",
+        is_remote: true,
+        salary_min: null,
+        salary_max: null,
+        job_type: "Full-time",
+        experience: "Mid-Level",
+        posted_at: new Date().toISOString(),
+      },
+      resume: {
+        full_name: "Test User",
+        email: "u@example.com",
+        phone: "123",
+        summary: "Frontend engineer",
+        skills: ["React", "TypeScript", "Next.js", "Tailwind CSS"],
+        experience: [],
+        previous_companies: [],
+        education: [{ institution: "Uni", degree: "B.Tech" }],
+        certifications: [],
+        projects: [],
+        achievements: [],
+      },
+      preferences: {
+        job_titles: ["Frontend Developer"],
+        skills: ["React", "TypeScript"],
+        dream_companies: ["Google", "Microsoft", "NVIDIA"],
+        remote_preference: "remote",
+        experience_level: "Mid-Level",
+      },
+    });
+
+    const irrelevantDream = scoreJobMatch({
+      job: {
+        title: "Executive Chef",
+        company: "Google",
+        description: "Manage corporate kitchen and culinary operations.",
+        requirements: ["Culinary Arts", "Food Safety"],
+        location: "On-site",
+        is_remote: false,
+        salary_min: null,
+        salary_max: null,
+        job_type: "Full-time",
+        experience: "Executive",
+      },
+      resume: {
+        full_name: "Test User",
+        email: "u@example.com",
+        phone: "123",
+        summary: "Frontend engineer",
+        skills: ["React", "TypeScript", "Next.js", "Tailwind CSS"],
+        experience: [],
+        previous_companies: [],
+        education: [{ institution: "Uni", degree: "B.Tech" }],
+        certifications: [],
+        projects: [],
+        achievements: [],
+      },
+      preferences: {
+        job_titles: ["Frontend Developer"],
+        skills: ["React", "TypeScript"],
+        dream_companies: ["Google", "Microsoft", "NVIDIA"],
+        remote_preference: "remote",
+        experience_level: "Mid-Level",
+      },
+    });
+
+    expect(relevantNonDream.is_dream_company).toBe(false);
+    expect(irrelevantDream.is_dream_company).toBe(true);
+    expect(relevantNonDream.match_score).toBeGreaterThan(irrelevantDream.match_score);
   });
 });

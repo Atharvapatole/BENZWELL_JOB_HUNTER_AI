@@ -17,6 +17,8 @@ const KNOWN_GREENHOUSE_SLUGS: Record<string, string> = {
   vercel: "vercel",
 };
 
+const DEFAULT_GREENHOUSE_BOARDS = ["stripe", "cloudflare", "databricks", "figma", "gitlab"];
+
 interface GreenhouseJob {
   id: number;
   title: string;
@@ -37,16 +39,15 @@ export const greenhouseAdapter: JobSourceAdapter = {
       if (!normalized) continue;
       slugs.add(KNOWN_GREENHOUSE_SLUGS[normalized] || normalized);
     }
-    if (slugs.size === 0) {
-      slugs.add("cloudflare");
-      slugs.add("stripe");
-      slugs.add("databricks");
+    // Always include active general boards so dream companies never restrict discovery
+    for (const board of DEFAULT_GREENHOUSE_BOARDS) {
+      slugs.add(board);
     }
 
     const jobs: DiscoveredJobInput[] = [];
     const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
 
-    for (const slug of Array.from(slugs).slice(0, 4)) {
+    for (const slug of Array.from(slugs).slice(0, 6)) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -62,7 +63,7 @@ export const greenhouseAdapter: JobSourceAdapter = {
           return kws.some((kw) => hay.includes(kw));
         });
 
-        for (const j of (matched.length > 0 ? matched : json.jobs || []).slice(0, 10)) {
+        for (const j of (matched.length > 0 ? matched : json.jobs || []).slice(0, 8)) {
           const loc = j.location?.name || "Unspecified";
           jobs.push({
             source: "greenhouse",

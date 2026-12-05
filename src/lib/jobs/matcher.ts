@@ -37,6 +37,17 @@ function inferJobExperienceRank(job: Pick<JobRecord, "title" | "experience" | "d
   return null;
 }
 
+function computeFreshnessBonus(postedAt?: string | null): number {
+  if (!postedAt) return 1;
+  const postedMs = new Date(postedAt).getTime();
+  if (Number.isNaN(postedMs)) return 1;
+  const ageDays = (Date.now() - postedMs) / (1000 * 60 * 60 * 24);
+  if (ageDays <= 3) return 4;
+  if (ageDays <= 7) return 2;
+  if (ageDays <= 14) return 1;
+  return 0;
+}
+
 export function scoreJobMatch(params: {
   job: Pick<
     JobRecord,
@@ -50,14 +61,14 @@ export function scoreJobMatch(params: {
     | "salary_max"
     | "job_type"
     | "experience"
-  >;
+  > & { posted_at?: string | null };
   resume: StructuredResume | null;
   preferences: Partial<JobPreferences>;
 }): MatchComputationResult {
   const { job, resume, preferences } = params;
   const jobText = `${job.title} ${job.description} ${(job.requirements || []).join(" ")}`.toLowerCase();
 
-  // 1. Skills match
+  // 1. Skills & Title match
   const candidateSkills = Array.from(
     new Set([
       ...(resume?.skills || []),
@@ -92,7 +103,6 @@ export function scoreJobMatch(params: {
     skillsScore = Math.min(100, Math.round(30 + ratio * 70));
   }
 
-  // Title/Category alignment boost
   const titleMatch = (preferences.job_titles || []).some((t) =>
     job.title.toLowerCase().includes(t.toLowerCase())
   );
@@ -156,7 +166,7 @@ export function scoreJobMatch(params: {
     salaryScore = 100;
   }
 
-  // 6. Dream company detection
+  // 6. Dream company detection (priority signal only, never sacrifices role relevance)
   const companyLower = job.company.toLowerCase();
   const isDreamCompany = (preferences.dream_companies || []).some(
     (d) => d.trim() && companyLower.includes(d.trim().toLowerCase())
@@ -165,16 +175,20 @@ export function scoreJobMatch(params: {
     (d) => d.trim() && companyLower.includes(d.trim().toLowerCase())
   );
 
-  // Weighted composite score
-  let composite =
+  // Weighted composite relevance score
+  const baseComposite =
     skillsScore * 0.45 +
     experienceScore * 0.2 +
     locationScore * 0.15 +
     educationScore * 0.1 +
     salaryScore * 0.1;
 
-  if (isDreamCompany) composite += 8;
-  if (isPriorityCompany) composite += 4;
+  const freshnessBonus = computeFreshnessBonus(job.posted_at);
+  let composite = baseComposite + freshnessBonus;
+
+  // Only apply dream company priority boost when the role itself meets baseline relevance
+  if (isDreamCompany && baseComposite >= 45) composite += 4;
+  if (isPriorityCompany && baseComposite >= 45) composite += 2;
 
   // Excluded company check
   const isExcluded = (preferences.excluded_companies || []).some(
@@ -194,10 +208,13 @@ export function scoreJobMatch(params: {
     reasons.push(`Strong title alignment with ${job.title}`);
   }
   if (isDreamCompany) {
-    reasons.push(`Dream company match (${job.company})`);
+    reasons.push(`DREAM COMPANY priority opportunity (${job.company})`);
   }
   if (locationScore >= 90) {
     reasons.push(`Location/remote fit (${job.location})`);
+  }
+  if (freshnessBonus >= 3) {
+    reasons.push(`Recently posted`);
   }
   if (isExcluded) {
     reasons.push(`Excluded company per user settings`);

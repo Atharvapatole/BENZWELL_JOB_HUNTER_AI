@@ -289,8 +289,8 @@ export function OverviewPanel({
                     <div className="flex items-center gap-2">
                       <p className="font-semibold text-sm truncate">{m.job?.title}</p>
                       {m.is_dream_company && (
-                        <Badge variant="amber">
-                          <Building2 className="h-3 w-3" /> Dream
+                        <Badge variant="amber" className="font-bold">
+                          <Building2 className="h-3 w-3" /> DREAM COMPANY
                         </Badge>
                       )}
                     </div>

@@ -74,14 +74,10 @@ export async function POST(request: Request) {
 
     const admin = getSupabaseAdminClient();
     if (admin) {
-      const bootstrapEmail = process.env.SUPERADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
-      const updatePayload: Record<string, unknown> = {
-        last_active_at: new Date().toISOString(),
-      };
-      if (bootstrapEmail && bootstrapEmail === parsed.data.email && profile?.role !== "superadmin") {
-        updatePayload.role = "superadmin";
-      }
-      await admin.from("profiles").update(updatePayload).eq("id", data.user.id);
+      await admin
+        .from("profiles")
+        .update({ last_active_at: new Date().toISOString() })
+        .eq("id", data.user.id);
       await writeAuditLog({
         userId: data.user.id,
         action: "user.logged_in",

@@ -57,13 +57,24 @@ cp .env.example .env.local
 
 ---
 
-## 2. Supabase Database & Storage Setup
+## 2. Supabase Database, Storage & Superadmin Setup
 
 1. Create a Supabase project.
 2. In **Authentication -> Providers -> Email**, disable **Confirm email** so users log in immediately after registration (or keep `SUPABASE_SERVICE_ROLE_KEY` configured—`/api/auth/register` handles instant confirmation automatically).
-3. Open **Supabase SQL Editor** and execute the entire contents of:
-   - `supabase/migrations/001_initial_schema.sql`
-4. Verify that the private storage buckets `resumes` and `resume-versions` were created and RLS is active on all tables.
+3. In **Authentication -> URL Configuration**, add your app's callback URL to **Redirect URLs**:
+   - `http://localhost:3000/auth/callback`
+   - `https://your-production-domain.vercel.app/auth/callback`
+4. Open **Supabase SQL Editor** and execute the migrations **strictly in order**:
+   1. `supabase/migrations/001_initial_schema.sql` (tables, indexes, triggers, seed configs)
+   2. `supabase/migrations/002_storage_setup.sql` (private `resumes` and `resume-versions` buckets + user-isolated Storage RLS policies)
+   3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
+5. **Provision Superadmin (`info@benzwell.in`)** securely server-side:
+   ```bash
+   set SUPERADMIN_EMAIL=info@benzwell.in
+   set SUPERADMIN_INITIAL_PASSWORD=YourStrongPassword123
+   node scripts/setup-superadmin.mjs
+   ```
+   Then sign in independently at `/admin/login`. Use **Forgot Password?** on `/admin/login` to test Supabase password recovery (`/admin/reset-password`).
 
 ---
 

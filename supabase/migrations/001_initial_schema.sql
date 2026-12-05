@@ -1,32 +1,17 @@
 -- ============================================================================
--- BENZWELL AI — Initial Database Schema, Indexes, Triggers & RLS Policies
--- Execute in Supabase SQL Editor or via `supabase db push`
+-- BENZWELL AI — Migration 001: Core Tables, Indexes, Triggers & Seed Data
+-- Run order:
+--   1) 001_initial_schema.sql
+--   2) 002_storage_setup.sql
+--   3) 003_security_policies.sql
+-- Safe to re-run without dropping tables or deleting existing user data.
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- ----------------------------------------------------------------------------
--- Helper Function: Check if current authenticated user is superadmin
--- Uses SECURITY DEFINER to avoid recursive RLS lookups on profiles.
--- ----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.is_superadmin()
-RETURNS BOOLEAN
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1
-    FROM public.profiles
-    WHERE id = auth.uid()
-      AND role = 'superadmin'
-      AND account_status = 'active'
-  );
-$$;
-
--- ----------------------------------------------------------------------------
--- Helper Trigger: Auto-update updated_at timestamp
+-- Helper Trigger Function: Auto-update updated_at timestamp
+-- (No table references; safe to create first)
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.set_updated_at()
 RETURNS TRIGGER
@@ -39,7 +24,7 @@ END;
 $$;
 
 -- ----------------------------------------------------------------------------
--- 1. PROFILES
+-- 1. PROFILES (Created before all dependent tables & functions)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -58,12 +43,13 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 
+DROP TRIGGER IF EXISTS trg_profiles_updated_at ON public.profiles;
 CREATE TRIGGER trg_profiles_updated_at
   BEFORE UPDATE ON public.profiles
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
--- 2. RESUMES & RESUME VERSIONS
+-- 2. RESUMES
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.resumes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -81,6 +67,7 @@ CREATE TABLE IF NOT EXISTS public.resumes (
 
 CREATE INDEX IF NOT EXISTS idx_resumes_user_id ON public.resumes(user_id);
 
+DROP TRIGGER IF EXISTS trg_resumes_updated_at ON public.resumes;
 CREATE TRIGGER trg_resumes_updated_at
   BEFORE UPDATE ON public.resumes
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
@@ -126,12 +113,13 @@ CREATE TABLE IF NOT EXISTS public.job_preferences (
 CREATE INDEX IF NOT EXISTS idx_job_preferences_user_id ON public.job_preferences(user_id);
 CREATE INDEX IF NOT EXISTS idx_job_preferences_agent_active ON public.job_preferences(agent_active) WHERE agent_active = TRUE;
 
+DROP TRIGGER IF EXISTS trg_job_preferences_updated_at ON public.job_preferences;
 CREATE TRIGGER trg_job_preferences_updated_at
   BEFORE UPDATE ON public.job_preferences
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
--- 4. JOBS (Shared catalog of real discovered opportunities)
+-- 4. JOBS (Shared catalog of discovered opportunities)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -172,7 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_jobs_discovered_at ON public.jobs(discovered_at D
 CREATE INDEX IF NOT EXISTS idx_jobs_posted_at ON public.jobs(posted_at DESC);
 
 -- ----------------------------------------------------------------------------
--- 5. RESUME VERSIONS (Job-tailored resumes)
+-- 5. RESUME VERSIONS (Depends on profiles, resumes, jobs)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.resume_versions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -190,7 +178,7 @@ CREATE TABLE IF NOT EXISTS public.resume_versions (
 CREATE INDEX IF NOT EXISTS idx_resume_versions_user_id ON public.resume_versions(user_id);
 
 -- ----------------------------------------------------------------------------
--- 6. JOB MATCHES
+-- 6. JOB MATCHES (Depends on profiles, jobs)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.job_matches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -214,12 +202,13 @@ CREATE TABLE IF NOT EXISTS public.job_matches (
 CREATE INDEX IF NOT EXISTS idx_job_matches_user_score ON public.job_matches(user_id, match_score DESC);
 CREATE INDEX IF NOT EXISTS idx_job_matches_dream ON public.job_matches(user_id, is_dream_company);
 
+DROP TRIGGER IF EXISTS trg_job_matches_updated_at ON public.job_matches;
 CREATE TRIGGER trg_job_matches_updated_at
   BEFORE UPDATE ON public.job_matches
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
--- 7. APPLICATIONS
+-- 7. APPLICATIONS (Depends on profiles, jobs, resume_versions)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.applications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -261,12 +250,13 @@ CREATE TABLE IF NOT EXISTS public.applications (
 CREATE INDEX IF NOT EXISTS idx_applications_user_status ON public.applications(user_id, application_status);
 CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON public.applications(user_id, submitted_at DESC);
 
+DROP TRIGGER IF EXISTS trg_applications_updated_at ON public.applications;
 CREATE TRIGGER trg_applications_updated_at
   BEFORE UPDATE ON public.applications
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
--- 8. APPLICATION LOGS
+-- 8. APPLICATION LOGS (Depends on applications, profiles)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.application_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -281,7 +271,7 @@ CREATE INDEX IF NOT EXISTS idx_application_logs_app ON public.application_logs(a
 CREATE INDEX IF NOT EXISTS idx_application_logs_user ON public.application_logs(user_id, created_at DESC);
 
 -- ----------------------------------------------------------------------------
--- 9. TELEGRAM CONNECTIONS & LINK TOKENS & REPORTS & NOTIFICATION PREFERENCES
+-- 9. TELEGRAM CONNECTIONS, TOKENS, REPORTS & NOTIFICATION PREFERENCES
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.telegram_connections (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -298,6 +288,7 @@ CREATE TABLE IF NOT EXISTS public.telegram_connections (
 
 CREATE INDEX IF NOT EXISTS idx_telegram_connections_chat_id ON public.telegram_connections(telegram_chat_id);
 
+DROP TRIGGER IF EXISTS trg_telegram_connections_updated_at ON public.telegram_connections;
 CREATE TRIGGER trg_telegram_connections_updated_at
   BEFORE UPDATE ON public.telegram_connections
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
@@ -342,6 +333,7 @@ CREATE TABLE IF NOT EXISTS public.notification_preferences (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+DROP TRIGGER IF EXISTS trg_notification_preferences_updated_at ON public.notification_preferences;
 CREATE TRIGGER trg_notification_preferences_updated_at
   BEFORE UPDATE ON public.notification_preferences
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
@@ -442,7 +434,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON public.audit_logs(user_id, cre
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON public.audit_logs(created_at DESC);
 
 -- ----------------------------------------------------------------------------
--- SEED DEFAULT JOB SOURCES, PROVIDER HEALTH & GLOBAL SETTINGS
+-- SEED DEFAULT CONFIGURATIONS (Idempotent)
 -- ----------------------------------------------------------------------------
 INSERT INTO public.job_source_configs (source_key, display_name, enabled, rate_limit_per_min, max_jobs_per_run)
 VALUES
@@ -470,6 +462,7 @@ ON CONFLICT (setting_key) DO NOTHING;
 
 -- ----------------------------------------------------------------------------
 -- TRIGGER: Auto-provision user rows on auth.users signup
+-- Created AFTER profiles, job_preferences, notification_preferences, telegram_connections
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
@@ -508,161 +501,3 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-
--- ----------------------------------------------------------------------------
--- ROW LEVEL SECURITY (RLS)
--- ----------------------------------------------------------------------------
-ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.resumes ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.resume_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.job_preferences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.jobs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.job_matches ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.applications ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.application_logs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.telegram_connections ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.telegram_link_tokens ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.telegram_reports ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.ai_tasks ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.ai_usage ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.admin_settings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.job_source_configs ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.provider_health ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
-
--- Profiles
-CREATE POLICY "Users can view own profile" ON public.profiles
-  FOR SELECT USING (auth.uid() = id OR public.is_superadmin());
-CREATE POLICY "Users can update own profile fields" ON public.profiles
-  FOR UPDATE USING (auth.uid() = id)
-  WITH CHECK (auth.uid() = id);
-CREATE POLICY "Superadmin full access to profiles" ON public.profiles
-  FOR ALL USING (public.is_superadmin());
-
--- Resumes
-CREATE POLICY "Users manage own resumes" ON public.resumes
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads resumes metadata" ON public.resumes
-  FOR SELECT USING (public.is_superadmin());
-
--- Resume Versions
-CREATE POLICY "Users manage own resume versions" ON public.resume_versions
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-
--- Job Preferences
-CREATE POLICY "Users manage own job preferences" ON public.job_preferences
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads job preferences" ON public.job_preferences
-  FOR SELECT USING (public.is_superadmin());
-
--- Jobs (authenticated users can read discovered jobs; server service_role writes them)
-CREATE POLICY "Authenticated users can read jobs" ON public.jobs
-  FOR SELECT USING (auth.role() = 'authenticated' OR public.is_superadmin());
-
--- Job Matches
-CREATE POLICY "Users read own job matches" ON public.job_matches
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users insert/update own job matches" ON public.job_matches
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-
--- Applications
-CREATE POLICY "Users manage own applications" ON public.applications
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads applications" ON public.applications
-  FOR SELECT USING (public.is_superadmin());
-
--- Application Logs
-CREATE POLICY "Users read own application logs" ON public.application_logs
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users insert own application logs" ON public.application_logs
-  FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads application logs" ON public.application_logs
-  FOR SELECT USING (public.is_superadmin());
-
--- Telegram Connections
-CREATE POLICY "Users manage own telegram connection" ON public.telegram_connections
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads telegram connections" ON public.telegram_connections
-  FOR SELECT USING (public.is_superadmin());
-
--- Telegram Link Tokens (Users can insert/read own; server validates via service role)
-CREATE POLICY "Users manage own link tokens" ON public.telegram_link_tokens
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-
--- Telegram Reports
-CREATE POLICY "Users read own telegram reports" ON public.telegram_reports
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads telegram reports" ON public.telegram_reports
-  FOR SELECT USING (public.is_superadmin());
-
--- Notification Preferences
-CREATE POLICY "Users manage own notification preferences" ON public.notification_preferences
-  FOR ALL USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
-
--- AI Tasks
-CREATE POLICY "Users read own ai tasks" ON public.ai_tasks
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Users create own ai tasks" ON public.ai_tasks
-  FOR INSERT WITH CHECK (auth.uid() = user_id);
-CREATE POLICY "Superadmin manages ai tasks" ON public.ai_tasks
-  FOR ALL USING (public.is_superadmin());
-
--- AI Usage
-CREATE POLICY "Users read own ai usage" ON public.ai_usage
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads all ai usage" ON public.ai_usage
-  FOR SELECT USING (public.is_superadmin());
-
--- Admin Settings (STRICT: never readable by normal users, secrets only via server service_role)
-CREATE POLICY "Only superadmin reads non-secret admin settings" ON public.admin_settings
-  FOR SELECT USING (public.is_superadmin() AND is_secret = FALSE);
-
--- Job Source Configs (read-only for authenticated, managed by superadmin/server)
-CREATE POLICY "Authenticated read job source configs" ON public.job_source_configs
-  FOR SELECT USING (auth.role() = 'authenticated' OR public.is_superadmin());
-CREATE POLICY "Superadmin manages job source configs" ON public.job_source_configs
-  FOR ALL USING (public.is_superadmin());
-
--- Provider Health (superadmin only)
-CREATE POLICY "Superadmin reads provider health" ON public.provider_health
-  FOR SELECT USING (public.is_superadmin());
-
--- Audit Logs
-CREATE POLICY "Users read own audit logs" ON public.audit_logs
-  FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Superadmin reads all audit logs" ON public.audit_logs
-  FOR SELECT USING (public.is_superadmin());
-
--- ----------------------------------------------------------------------------
--- PRIVATE STORAGE BUCKETS (Resumes & Tailored Resume Versions)
--- ----------------------------------------------------------------------------
-INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES
-  ('resumes', 'resumes', FALSE, 10485760, ARRAY['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']),
-  ('resume-versions', 'resume-versions', FALSE, 10485760, ARRAY['application/pdf', 'text/markdown', 'text/plain'])
-ON CONFLICT (id) DO NOTHING;
-
-CREATE POLICY "Users upload own resumes" ON storage.objects
-  FOR INSERT WITH CHECK (
-    bucket_id IN ('resumes', 'resume-versions')
-    AND auth.uid()::text = (storage.foldername(name))[1]
-  );
-
-CREATE POLICY "Users read own resumes" ON storage.objects
-  FOR SELECT USING (
-    bucket_id IN ('resumes', 'resume-versions')
-    AND auth.uid()::text = (storage.foldername(name))[1]
-  );
-
-CREATE POLICY "Users update own resumes" ON storage.objects
-  FOR UPDATE USING (
-    bucket_id IN ('resumes', 'resume-versions')
-    AND auth.uid()::text = (storage.foldername(name))[1]
-  );
-
-CREATE POLICY "Users delete own resumes" ON storage.objects
-  FOR DELETE USING (
-    bucket_id IN ('resumes', 'resume-versions')
-    AND auth.uid()::text = (storage.foldername(name))[1]
-  );

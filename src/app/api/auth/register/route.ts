@@ -117,25 +117,21 @@ export async function POST(request: Request) {
       userId = data.user?.id;
     }
 
-    // Bootstrap superadmin if email matches SUPERADMIN_BOOTSTRAP_EMAIL
-    const bootstrapEmail = process.env.SUPERADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
     if (admin && userId) {
-      const updates: Record<string, unknown> = {
+      await admin.from("profiles").upsert({
+        id: userId,
         full_name: fullName,
         email,
         mobile,
-      };
-      if (bootstrapEmail && bootstrapEmail === email) {
-        updates.role = "superadmin";
-      }
-      await admin.from("profiles").upsert({ id: userId, ...updates });
+        role: "user",
+      });
 
       await writeAuditLog({
         userId,
         action: "user.registered",
         resourceType: "profile",
         resourceId: userId,
-        metadata: { email, bootstrappedSuperadmin: bootstrapEmail === email },
+        metadata: { email },
       });
     }
 

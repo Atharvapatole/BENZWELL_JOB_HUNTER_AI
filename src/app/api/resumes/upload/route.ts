@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/supabase/admin";
+import { ensurePrivateBucketExists } from "@/lib/supabase/storage";
 import {
   ALLOWED_RESUME_MIME_TYPES,
   MAX_RESUME_BYTES,
@@ -45,6 +46,13 @@ export async function POST(request: Request) {
       );
     }
 
+    // Ensure private `resumes` bucket exists before uploading
+    const bucketCheck = await ensurePrivateBucketExists("resumes");
+    if (!bucketCheck.ok && bucketCheck.error) {
+      // Log non-fatally; authenticated upload below will report exact storage status if missing
+      console.warn("Bucket check warning:", bucketCheck.error);
+    }
+
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
@@ -66,28 +74,31 @@ export async function POST(request: Request) {
       },
     });
 
+    const resolvedMime =
+      file.type ||
+      (lowerName.endsWith(".pdf")
+        ? "application/pdf"
+        : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    // Enforce user-isolated path: {user_id}/{filename}
     const storagePath = `${user.id}/${Date.now()}-${safeName}`;
 
     const { error: uploadErr } = await supabase.storage
       .from("resumes")
       .upload(storagePath, buffer, {
-        contentType:
-          file.type ||
-          (lowerName.endsWith(".pdf")
-            ? "application/pdf"
-            : "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        contentType: resolvedMime,
         upsert: false,
       });
 
     if (uploadErr) {
-      return NextResponse.json(
-        { error: `Storage upload failed: ${uploadErr.message}` },
-        { status: 500 }
-      );
+      const hint = uploadErr.message.toLowerCase().includes("bucket")
+        ? "Storage bucket 'resumes' not found. Run supabase/migrations/002_storage_setup.sql in Supabase SQL Editor or configure SUPABASE_SERVICE_ROLE_KEY."
+        : `Storage upload failed: ${uploadErr.message}`;
+      return NextResponse.json({ error: hint }, { status: 500 });
     }
 
-    // Mark previous resumes non-primary
+    // Mark only THIS user's previous resumes non-primary
     await supabase
       .from("resumes")
       .update({ is_primary: false })
@@ -100,7 +111,7 @@ export async function POST(request: Request) {
         original_file_path: storagePath,
         file_name: file.name,
         file_size: file.size,
-        mime_type: file.type || "application/pdf",
+        mime_type: resolvedMime,
         extracted_content: rawText,
         structured_resume: parsed.structured,
         is_primary: true,
@@ -109,6 +120,7 @@ export async function POST(request: Request) {
       .single();
 
     if (dbErr || !resumeRow) {
+      await supabase.storage.from("resumes").remove([storagePath]);
       return NextResponse.json(
         { error: dbErr?.message || "Failed to save resume metadata." },
         { status: 500 }

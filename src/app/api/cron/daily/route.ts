@@ -138,8 +138,8 @@ export async function POST(request: Request) {
             .select("job_id, match_score, is_dream_company")
             .eq("user_id", userId)
             .gte("match_score", pref.min_match_score ?? 65)
-            .order("is_dream_company", { ascending: false })
             .order("match_score", { ascending: false })
+            .order("is_dream_company", { ascending: false })
             .limit(maxToPrepare * 2);
 
           for (const m of topMatches || []) {

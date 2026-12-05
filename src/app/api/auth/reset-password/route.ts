@@ -40,8 +40,9 @@ export async function POST(request: Request) {
   }
 
   const env = getPublicEnv();
+  const appUrl = env.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
-    redirectTo: `${env.NEXT_PUBLIC_APP_URL}/reset-password`,
+    redirectTo: `${appUrl}/auth/callback?next=/reset-password`,
   });
 
   if (error) {

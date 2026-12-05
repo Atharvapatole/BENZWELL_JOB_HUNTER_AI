@@ -1,6 +1,8 @@
 import { stripHtml } from "@/lib/utils";
 import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
 
+const DEFAULT_LEVER_BOARDS = ["netflix", "palantir", "spotify"];
+
 interface LeverPosting {
   id: string;
   text: string;
@@ -24,15 +26,15 @@ export const leverAdapter: JobSourceAdapter = {
       const slug = c.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
       if (slug) slugs.add(slug);
     }
-    if (slugs.size === 0) {
-      slugs.add("netflix");
-      slugs.add("palantir");
+    // Always include general boards alongside dream companies
+    for (const board of DEFAULT_LEVER_BOARDS) {
+      slugs.add(board);
     }
 
     const jobs: DiscoveredJobInput[] = [];
     const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
 
-    for (const slug of Array.from(slugs).slice(0, 4)) {
+    for (const slug of Array.from(slugs).slice(0, 5)) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -50,7 +52,7 @@ export const leverAdapter: JobSourceAdapter = {
           return kws.some((kw) => hay.includes(kw));
         });
 
-        for (const p of (matched.length > 0 ? matched : postings).slice(0, 10)) {
+        for (const p of (matched.length > 0 ? matched : postings).slice(0, 8)) {
           const loc = p.categories?.location || "Unspecified";
           jobs.push({
             source: "lever",

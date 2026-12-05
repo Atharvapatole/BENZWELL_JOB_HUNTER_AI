@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Lock } from "lucide-react";
 import { toast } from "sonner";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -11,12 +11,38 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, StatusNotice } from "@/components/ui/primitives";
 
-export default function ResetPasswordPage() {
+function ResetPasswordInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
+  const [hasSession, setHasSession] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    const errParam = searchParams.get("error");
+    (async () => {
+      try {
+        if (errParam === "expired" || errParam === "invalid_link") {
+          setError("This password reset link is invalid or expired. Please request a new one.");
+          return;
+        }
+        const supabase = createSupabaseBrowserClient();
+        const { data } = await supabase.auth.getSession();
+        if (!data.session) {
+          setError("No active recovery session. Please request a fresh password reset link.");
+        } else {
+          setHasSession(true);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to verify reset session.");
+      } finally {
+        setChecking(false);
+      }
+    })();
+  }, [searchParams]);
 
   async function handleUpdate(e: React.FormEvent) {
     e.preventDefault();
@@ -47,20 +73,17 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen hero-grid-bg flex flex-col justify-center items-center p-4">
-      <div className="mb-6">
-        <Link href="/">
-          <BrandLogo />
-        </Link>
-      </div>
-      <Card className="w-full max-w-md">
-        <CardHeader>
-          <CardTitle>Set New Password</CardTitle>
-          <CardDescription>Choose a strong new password for your BENZWELL AI account.</CardDescription>
-        </CardHeader>
-        <CardContent>
+    <Card className="w-full max-w-md">
+      <CardHeader>
+        <CardTitle>Set New Password</CardTitle>
+        <CardDescription>Choose a strong new password for your BENZWELL AI account.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && <StatusNotice type="warning" message={error} />}
+        {checking ? (
+          <p className="text-xs text-slate-500">Verifying recovery link...</p>
+        ) : hasSession ? (
           <form onSubmit={handleUpdate} className="space-y-4">
-            {error && <StatusNotice type="warning" message={error} />}
             <div className="space-y-1.5">
               <label className="text-xs font-medium">New Password</label>
               <div className="relative">
@@ -93,8 +116,29 @@ export default function ResetPasswordPage() {
               Update Password
             </Button>
           </form>
-        </CardContent>
-      </Card>
+        ) : (
+          <Link href="/forgot-password" className="block">
+            <Button variant="outline" className="w-full">
+              Request New Reset Link
+            </Button>
+          </Link>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <div className="min-h-screen hero-grid-bg flex flex-col justify-center items-center p-4">
+      <div className="mb-6">
+        <Link href="/">
+          <BrandLogo />
+        </Link>
+      </div>
+      <Suspense fallback={<div className="text-xs text-slate-500">Loading...</div>}>
+        <ResetPasswordInner />
+      </Suspense>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { callAiJson } from "@/lib/ai/router";
 import { generateResumePdfBuffer, renderResumeMarkdown } from "@/lib/resume/pdf-generator";
 import { getSupabaseAdminClient, writeAuditLog } from "@/lib/supabase/admin";
+import { ensurePrivateBucketExists } from "@/lib/supabase/storage";
 import type {
   ApplicationRecord,
   ApplicationStatus,
@@ -196,6 +197,7 @@ CRITICAL RULES:
   const pdfBuffer = await generateResumePdfBuffer(tailoredResume);
   const versionStoragePath = `${params.userId}/${job.id}-${Date.now()}.pdf`;
 
+  await ensurePrivateBucketExists("resume-versions");
   await admin.storage.from("resume-versions").upload(versionStoragePath, pdfBuffer, {
     contentType: "application/pdf",
     upsert: true,

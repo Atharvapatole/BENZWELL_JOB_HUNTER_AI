@@ -902,14 +902,13 @@ export function OnboardingWizard() {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 p-4">
-                      <div>
-                        <p className="text-sm font-medium">Search Only Dream Companies</p>
-                        <p className="text-xs text-slate-500">
-                          Off = Search dream companies first plus all matching opportunities.
-                        </p>
-                      </div>
-                      <Switch checked={searchOnlyDream} onCheckedChange={setSearchOnlyDream} />
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-xs text-slate-600 dark:text-slate-300">
+                      <p className="font-semibold text-emerald-500 mb-1">
+                        Priority Highlight Mode (All-Company Discovery Active)
+                      </p>
+                      <p>
+                        BENZWELL AI searches across ALL relevant companies so you never miss fast-moving opportunities, while highlighting openings at your Dream Companies with a <strong>DREAM COMPANY</strong> badge.
+                      </p>
                     </div>
                   </div>
                 )}

@@ -119,16 +119,7 @@ export async function runJobDiscoveryForUser(userId: string): Promise<DiscoveryR
 
     for (const item of rawDiscovered) {
       if (!item.application_url || !item.title || !item.company) continue;
-      if (
-        preferences.search_only_dream_companies &&
-        (preferences.dream_companies?.length || 0) > 0
-      ) {
-        const isDream = (preferences.dream_companies || []).some((d) =>
-          item.company.toLowerCase().includes(d.toLowerCase())
-        );
-        if (!isDream) continue;
-      }
-
+      // Dream Companies are a priority signal, never a filter that drops other relevant companies.
       const norm = normalizeUrl(item.application_url);
       if (seenUrls.has(norm)) continue;
       seenUrls.add(norm);
