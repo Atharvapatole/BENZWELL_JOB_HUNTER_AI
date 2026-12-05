@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/supabase/admin";
+import { ensureUserProfileExists } from "@/lib/supabase/profile";
 
 const onboardingSchema = z.object({
   job_categories: z.array(z.string()).default([]),
@@ -52,6 +53,8 @@ export async function GET() {
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+  await ensureUserProfileExists(user, supabase);
+
   const [{ data: profile }, { data: preferences }, { data: resumes }] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).single(),
     supabase.from("job_preferences").select("*").eq("user_id", user.id).single(),
@@ -85,6 +88,8 @@ export async function POST(request: Request) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  await ensureUserProfileExists(user, supabase);
 
   const body = await request.json();
   const parsed = onboardingSchema.safeParse(body);

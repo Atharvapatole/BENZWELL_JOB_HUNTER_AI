@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { writeAuditLog } from "@/lib/supabase/admin";
+import { ensureUserProfileExists } from "@/lib/supabase/profile";
 import { ensurePrivateBucketExists } from "@/lib/supabase/storage";
 import {
   ALLOWED_RESUME_MIME_TYPES,
@@ -58,11 +59,14 @@ export async function POST(request: Request) {
 
     const rawText = await extractRawTextFromResumeBuffer(buffer, file.type, file.name);
 
+    // Ensure profile exists in public.profiles before referencing resumes.user_id FK
+    await ensureUserProfileExists(user, supabase);
+
     const { data: profile } = await supabase
       .from("profiles")
       .select("full_name, email, mobile")
       .eq("id", user.id)
-      .single();
+      .maybeSingle();
 
     const parsed = await parseResumeWithAi({
       rawText,

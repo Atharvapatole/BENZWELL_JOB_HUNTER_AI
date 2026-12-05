@@ -74,7 +74,7 @@ cp .env.example .env.local
    set SUPERADMIN_INITIAL_PASSWORD=YourStrongPassword123
    node scripts/setup-superadmin.mjs
    ```
-   Then sign in independently at `/admin/login`. Use **Forgot Password?** on `/admin/login` to test Supabase password recovery (`/admin/reset-password`).
+   There is no public Superadmin login screen. Sign in via `/login` with your promoted Superadmin credentials and click **Superadmin Panel** in the dashboard sidebar (or visit `/admin`). Non-superadmin users are automatically redirected to `/dashboard`.
 
 ---
 

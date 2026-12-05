@@ -501,3 +501,26 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- Backfill profiles and default 1:1 rows for any pre-existing auth.users
+INSERT INTO public.profiles (id, full_name, email, mobile, role)
+SELECT
+  u.id,
+  COALESCE(u.raw_user_meta_data->>'full_name', ''),
+  COALESCE(u.email, ''),
+  COALESCE(u.raw_user_meta_data->>'mobile', ''),
+  'user'
+FROM auth.users u
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.job_preferences (user_id)
+SELECT id FROM public.profiles
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.notification_preferences (user_id)
+SELECT id FROM public.profiles
+ON CONFLICT (user_id) DO NOTHING;
+
+INSERT INTO public.telegram_connections (user_id, connected)
+SELECT id, FALSE FROM public.profiles
+ON CONFLICT (user_id) DO NOTHING;

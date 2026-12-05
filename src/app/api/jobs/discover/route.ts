@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { ensureUserProfileExists } from "@/lib/supabase/profile";
 import { runJobDiscoveryForUser } from "@/lib/jobs/discovery";
 
 export async function GET(request: Request) {
@@ -77,6 +78,8 @@ export async function POST() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  await ensureUserProfileExists(user, supabase);
 
   try {
     const summary = await runJobDiscoveryForUser(user.id);
