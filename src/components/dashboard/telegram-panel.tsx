@@ -1,87 +1,214 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  Bot,
+  Check,
   CheckCircle2,
+  Clock,
+  Copy,
   ExternalLink,
+  Link2Off,
+  Loader2,
   QrCode,
   RefreshCw,
   Send,
   ShieldCheck,
-  Unlink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge, Input, SetupRequiredBanner, Switch } from "@/components/ui/primitives";
+import { Badge, Input, Switch } from "@/components/ui/primitives";
 import { formatRelativeDate } from "@/lib/utils";
 import type { NotificationPreferences, TelegramConnection } from "@/types/database";
 
 interface TelegramReportRow {
   id: string;
-  report_date: string;
   report_type: string;
   report_content: string;
   delivery_status: string;
   error_message: string | null;
-  created_at: string;
+  sent_at: string;
 }
 
-export function TelegramPanel({ onRefreshDashboard }: { onRefreshDashboard: () => void }) {
-  const [loading, setLoading] = useState(true);
-  const [botConfigured, setBotConfigured] = useState(false);
-  const [botUsername, setBotUsername] = useState<string | null>(null);
+interface GeneratedLinkState {
+  token: string;
+  qrDataUrl: string;
+  deepLink: string;
+  expiresAt: string;
+  botUsername: string;
+}
+
+function formatCountdown(msRemaining: number): string {
+  if (msRemaining <= 0) return "Expired";
+  const totalSec = Math.floor(msRemaining / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+interface TelegramPanelProps {
+  onRefreshDashboard?: () => void | Promise<void>;
+}
+
+export function TelegramPanel({ onRefreshDashboard }: TelegramPanelProps) {
   const [connection, setConnection] = useState<TelegramConnection | null>(null);
-  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [prefs, setPrefs] = useState<Partial<NotificationPreferences>>({
+    telegram_daily_enabled: true,
+    report_time: "09:00",
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    include_job_details: true,
+    include_failed_apps: true,
+    include_dream_companies: true,
+    include_stats: true,
+    instant_alerts_enabled: false,
+  });
   const [reports, setReports] = useState<TelegramReportRow[]>([]);
+  const [botUsername, setBotUsername] = useState<string>("");
+  const [botConfigured, setBotConfigured] = useState<boolean>(false);
+  const [webhookConfigured, setWebhookConfigured] = useState<boolean>(false);
 
-  const [generatingQr, setGeneratingQr] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [deepLink, setDeepLink] = useState<string | null>(null);
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
-  const [sendingTest, setSendingTest] = useState(false);
+  const [generatedLink, setGeneratedLink] = useState<GeneratedLinkState | null>(null);
+  const [remainingMs, setRemainingMs] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [copiedField, setCopiedField] = useState<"token" | "link" | null>(null);
 
-  async function loadTelegramState() {
-    try {
-      const res = await fetch("/api/telegram/link");
-      const data = await res.json();
-      if (res.ok) {
-        setBotConfigured(Boolean(data.botConfigured));
-        setBotUsername(data.botUsername || null);
-        setConnection(data.connection || null);
-        setPrefs(data.preferences || null);
-        setReports(data.reports || []);
+  const wasConnectedRef = useRef<boolean>(false);
+
+  const applyStatusPayload = useCallback(
+    (data: {
+      connection?: TelegramConnection | null;
+      preferences?: Partial<NotificationPreferences> | null;
+      reports?: TelegramReportRow[];
+      botUsername?: string;
+      botConfigured?: boolean;
+      webhookConfigured?: boolean;
+    }) => {
+      const nextConn = data.connection ?? null;
+      const isNowConnected = Boolean(nextConn?.connected && nextConn.is_active !== false);
+
+      if (!wasConnectedRef.current && isNowConnected) {
+        toast.success("Telegram Connected Successfully!");
+        setGeneratedLink(null);
+        setRemainingMs(0);
+        void onRefreshDashboard?.();
       }
-    } finally {
-      setLoading(false);
-    }
-  }
+      wasConnectedRef.current = isNowConnected;
+
+      setConnection(nextConn);
+      if (data.preferences) setPrefs(data.preferences);
+      setReports(data.reports || []);
+      setBotUsername(data.botUsername || "");
+      setBotConfigured(Boolean(data.botConfigured));
+      setWebhookConfigured(Boolean(data.webhookConfigured));
+    },
+    [onRefreshDashboard]
+  );
+
+  const loadStatus = useCallback(async () => {
+    const res = await fetch("/api/telegram/link", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    applyStatusPayload(data);
+    return data;
+  }, [applyStatusPayload]);
 
   useEffect(() => {
-    void loadTelegramState();
-  }, []);
+    let active = true;
+    fetch("/api/telegram/link", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        applyStatusPayload(data);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyStatusPayload]);
 
-  async function handleGenerateLink() {
-    setGeneratingQr(true);
+  // Countdown timer + automatic 3-second polling while awaiting Telegram verification
+  useEffect(() => {
+    if (!generatedLink) return;
+
+    const expiryTime = new Date(generatedLink.expiresAt).getTime();
+    const tick = () => {
+      const left = expiryTime - Date.now();
+      setRemainingMs(Math.max(0, left));
+    };
+
+    const countdownId = window.setInterval(tick, 1000);
+    const pollId = window.setInterval(() => {
+      if (expiryTime - Date.now() > 0) {
+        void loadStatus();
+      }
+    }, 3000);
+
+    return () => {
+      window.clearInterval(countdownId);
+      window.clearInterval(pollId);
+    };
+  }, [generatedLink, loadStatus]);
+
+  async function generateConnectionToken() {
+    setGenerating(true);
     try {
       const res = await fetch("/api/telegram/link", { method: "POST" });
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error || "Could not generate Telegram connection QR");
+        toast.error(data.error || "Unable to generate Telegram verification link");
         return;
       }
-      setQrDataUrl(data.qrDataUrl);
-      setDeepLink(data.deepLink);
-      setExpiresAt(data.expiresAt);
-      toast.success("Single-use Telegram QR code generated (valid 15 minutes).");
+      setGeneratedLink({
+        token: data.token,
+        qrDataUrl: data.qrDataUrl,
+        deepLink: data.deepLink,
+        expiresAt: data.expiresAt,
+        botUsername: data.botUsername || botUsername,
+      });
+      setRemainingMs(Math.max(0, new Date(data.expiresAt).getTime() - Date.now()));
+      toast.success("Unique verification token generated (expires in 10 minutes).");
     } finally {
-      setGeneratingQr(false);
+      setGenerating(false);
     }
   }
 
-  async function handleSavePreferences() {
-    if (!prefs) return;
+  async function copyText(value: string, field: "token" | "link") {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      toast.success(field === "token" ? "Verification token copied." : "Telegram link copied.");
+      window.setTimeout(() => setCopiedField(null), 2000);
+    } catch {
+      toast.error("Could not copy to clipboard.");
+    }
+  }
+
+  async function sendTestReport() {
+    setTesting(true);
+    try {
+      const res = await fetch("/api/telegram/test-user", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error || "Failed to send test report");
+        return;
+      }
+      toast.success("Test report sent to your Telegram!");
+      await loadStatus();
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function savePreferences() {
     setSavingPrefs(true);
     try {
       const res = await fetch("/api/telegram/link", {
@@ -89,247 +216,381 @@ export function TelegramPanel({ onRefreshDashboard }: { onRefreshDashboard: () =
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(prefs),
       });
-      if (res.ok) {
-        toast.success("Telegram report preferences saved.");
-      } else {
-        toast.error("Failed to save preferences.");
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to update notification preferences");
+        return;
       }
+      toast.success("Telegram notification preferences saved.");
     } finally {
       setSavingPrefs(false);
     }
   }
 
-  async function handleSendTest() {
-    setSendingTest(true);
+  async function handleDisconnect() {
+    setDisconnecting(true);
     try {
-      const res = await fetch("/api/telegram/test-user", { method: "POST" });
-      const data = await res.json();
+      const res = await fetch("/api/telegram/link", { method: "DELETE" });
       if (!res.ok) {
-        toast.error(data.error || "Test delivery failed.");
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to disconnect Telegram");
         return;
       }
-      toast.success("Test report sent to your Telegram!");
-      await loadTelegramState();
+      wasConnectedRef.current = false;
+      setConfirmDisconnect(false);
+      setGeneratedLink(null);
+      toast.success("Telegram disconnected. Historical reports are preserved.");
+      await loadStatus();
+      await onRefreshDashboard?.();
     } finally {
-      setSendingTest(false);
-    }
-  }
-
-  async function handleDisconnect() {
-    const res = await fetch("/api/telegram/link", { method: "DELETE" });
-    if (res.ok) {
-      toast.success("Telegram disconnected.");
-      setQrDataUrl(null);
-      setDeepLink(null);
-      await loadTelegramState();
-      onRefreshDashboard();
+      setDisconnecting(false);
     }
   }
 
   if (loading) {
-    return <div className="py-12 text-center text-sm text-slate-500">Loading Telegram status...</div>;
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="h-6 w-6 animate-spin text-emerald-500" />
+      </div>
+    );
   }
 
+  const isConnected = Boolean(connection?.connected && connection?.is_active !== false);
+  const isTokenExpired = Boolean(generatedLink && remainingMs <= 0);
+
   return (
-    <div className="space-y-6">
-      {!botConfigured && (
-        <SetupRequiredBanner
-          title="Centralized Telegram Bot Not Configured"
-          description="An administrator must configure the centralized Telegram Bot Token and Username in Superadmin Panel -> Telegram Configuration before users can connect."
-          missingVars={["TELEGRAM_BOT_TOKEN", "TELEGRAM_BOT_USERNAME"]}
-        />
-      )}
-
-      {!connection?.connected ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Send className="h-5 w-5 text-emerald-500" />
-              Connect Telegram to Receive Daily Job Application Reports
-            </CardTitle>
-            <CardDescription>
-              Link your Telegram securely using a single-use cryptographic deep link. BENZWELL AI never asks for your Telegram password or login codes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-6">
-            <div className="flex flex-wrap gap-3">
-              <Button onClick={handleGenerateLink} loading={generatingQr} disabled={!botConfigured}>
-                <QrCode className="h-4 w-4" />
-                {qrDataUrl ? "Regenerate QR Code" : "Connect Telegram (Generate QR)"}
-              </Button>
-              <Button variant="outline" onClick={() => { loadTelegramState(); onRefreshDashboard(); }}>
-                <RefreshCw className="h-4 w-4" /> Refresh Connection Status
-              </Button>
-            </div>
-
-            {qrDataUrl && deepLink && (
-              <div className="grid gap-6 md:grid-cols-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-6">
-                <div className="flex flex-col items-center justify-center space-y-3">
-                  <div className="rounded-2xl bg-white p-3 shadow-lg">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={qrDataUrl} alt="BENZWELL AI Telegram QR Code" className="h-56 w-56" />
-                  </div>
-                  <p className="text-[11px] text-slate-500">
-                    Expires at {expiresAt ? new Date(expiresAt).toLocaleTimeString() : "in 15 min"} • Single-use
-                  </p>
-                </div>
-
-                <div className="space-y-4">
-                  <div>
-                    <h4 className="font-semibold text-sm">Method 1 — Scan QR Code</h4>
-                    <ol className="mt-2 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 list-decimal list-inside">
-                      <li>Open Telegram on your phone camera or QR scanner.</li>
-                      <li>Scan the QR code to open @{botUsername}.</li>
-                      <li>Tap <strong>Start</strong> in Telegram to verify your token.</li>
-                      <li>Click <strong>Refresh Connection Status</strong> above.</li>
-                    </ol>
-                  </div>
-
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2">
-                    <h4 className="font-semibold text-sm">Method 2 — Continue Using Telegram</h4>
-                    <a href={deepLink} target="_blank" rel="noreferrer" className="inline-block">
-                      <Button variant="secondary">
-                        Continue Using Telegram <ExternalLink className="h-4 w-4" />
-                      </Button>
-                    </a>
-                  </div>
-
-                  <p className="flex items-center gap-1.5 text-[11px] text-emerald-500">
-                    <ShieldCheck className="h-4 w-4" /> Token is SHA-256 hashed server-side and invalidated after one use.
-                  </p>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                    Telegram Connected
-                  </CardTitle>
-                  <CardDescription>
-                    Linked to{" "}
-                    <strong>
-                      {connection.telegram_username
-                        ? `@${connection.telegram_username}`
-                        : connection.telegram_first_name || "Telegram User"}
-                    </strong>{" "}
-                    • Connected {formatRelativeDate(connection.connected_at)}
-                  </CardDescription>
-                </div>
-                <Badge variant="emerald">Active</Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={handleSendTest} loading={sendingTest}>
-                  <Send className="h-4 w-4" /> Send Test Daily Report
-                </Button>
-                <Button variant="danger" onClick={handleDisconnect}>
-                  <Unlink className="h-4 w-4" /> Disconnect Telegram
-                </Button>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#070D1B] p-4 text-xs space-y-1.5">
-                <p className="font-semibold">Supported Bot Commands</p>
-                <p className="text-slate-500 font-mono">
-                  /status • /report • /jobs • /applications • /pause • /resume • /help
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-
-          {prefs && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Daily Report Preferences</CardTitle>
-                <CardDescription>Customize what BENZWELL AI sends to your Telegram.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3.5 text-sm">
-                <div className="flex items-center justify-between">
-                  <span>Enable Daily Reports</span>
-                  <Switch
-                    checked={prefs.telegram_daily_enabled}
-                    onCheckedChange={(v) => setPrefs({ ...prefs, telegram_daily_enabled: v })}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-slate-500">Report Time</label>
-                    <Input
-                      type="time"
-                      value={prefs.report_time}
-                      onChange={(e) => setPrefs({ ...prefs, report_time: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-slate-500">Timezone</label>
-                    <Input
-                      value={prefs.timezone}
-                      onChange={(e) => setPrefs({ ...prefs, timezone: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Include Top Job Details</span>
-                  <Switch
-                    checked={prefs.include_job_details}
-                    onCheckedChange={(v) => setPrefs({ ...prefs, include_job_details: v })}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Include Dream Company Breakdown</span>
-                  <Switch
-                    checked={prefs.include_dream_companies}
-                    onCheckedChange={(v) => setPrefs({ ...prefs, include_dream_companies: v })}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span>Include Failed Applications</span>
-                  <Switch
-                    checked={prefs.include_failed_apps}
-                    onCheckedChange={(v) => setPrefs({ ...prefs, include_failed_apps: v })}
-                  />
-                </div>
-                <Button onClick={handleSavePreferences} loading={savingPrefs} className="w-full">
-                  Save Notification Preferences
-                </Button>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      )}
-
-      {/* Delivery Log */}
+    <div className="grid gap-6 lg:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle>Telegram Report Delivery History</CardTitle>
-          <CardDescription>Real notifications logged by the BENZWELL reporting engine.</CardDescription>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Bot className="h-5 w-5 text-emerald-500" />
+                Telegram Account Verification
+              </CardTitle>
+              <CardDescription>
+                {botUsername
+                  ? `Official Bot: @${botUsername}`
+                  : "Connect with BENZWELL AI Bot for daily summaries and instant bot commands."}
+              </CardDescription>
+            </div>
+            <Badge variant={isConnected ? "emerald" : "slate"}>
+              {isConnected ? "Connected" : "Not Connected"}
+            </Badge>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          {!botConfigured ? (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300 space-y-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
+                <AlertTriangle className="h-4 w-4" /> Bot Configuration Pending
+              </p>
+              <p className="text-xs leading-relaxed">
+                The centralized Telegram Bot Token and Username must be configured in the Superadmin
+                Control Plane before users can link their accounts.
+              </p>
+            </div>
+          ) : isConnected ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Telegram Connected Successfully
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Linked account:{" "}
+                  <strong className="text-slate-900 dark:text-white">
+                    {connection?.telegram_username
+                      ? `@${connection.telegram_username}`
+                      : connection?.telegram_first_name || "Verified Telegram Chat"}
+                  </strong>
+                  {botUsername ? ` • Bot: @${botUsername}` : ""}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Connected since: {formatRelativeDate(connection?.connected_at)}
+                </p>
+                {connection?.last_error && (
+                  <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                    Last delivery note: {connection.last_error}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5 text-slate-600 dark:text-slate-300">
+                <p className="font-semibold text-slate-900 dark:text-white">Available Bot Commands</p>
+                <p>
+                  <code>/status</code> • <code>/report</code> • <code>/jobs</code> •{" "}
+                  <code>/applications</code> • <code>/pause</code> • <code>/resume</code> •{" "}
+                  <code>/help</code>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={sendTestReport} disabled={testing}>
+                  {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  Send Test Report
+                </Button>
+                {!confirmDisconnect ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => setConfirmDisconnect(true)}
+                  >
+                    <Link2Off className="h-4 w-4" /> Disconnect Telegram
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5">
+                    <span className="text-xs text-red-600 dark:text-red-400 font-medium">
+                      Confirm disconnect?
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={handleDisconnect}
+                      disabled={disconnecting}
+                    >
+                      {disconnecting ? "Disconnecting..." : "Yes, Disconnect"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setConfirmDisconnect(false)}
+                      disabled={disconnecting}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {!webhookConfigured && (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  Note: Webhook registration has not been confirmed yet in Superadmin Telegram Config.
+                  Make sure the Telegram webhook is registered so <code>/start</code> messages verify automatically.
+                </div>
+              )}
+
+              {!generatedLink ? (
+                <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-5 text-center space-y-3">
+                  <ShieldCheck className="h-8 w-8 mx-auto text-emerald-500" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold">Secure Single-Use Token Verification</p>
+                    <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                      Click Connect Telegram to generate a cryptographically secure, 10-minute verification
+                      token and QR code bound specifically to your BENZWELL AI account.
+                    </p>
+                  </div>
+                  <Button onClick={generateConnectionToken} disabled={generating}>
+                    {generating ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <QrCode className="h-4 w-4" />
+                    )}
+                    Connect Telegram
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-4 rounded-xl border border-slate-200 dark:border-slate-800 p-4 bg-slate-50/70 dark:bg-slate-900/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-medium">
+                      {isTokenExpired ? (
+                        <span className="text-red-500 flex items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5" /> Verification token expired
+                        </span>
+                      ) : (
+                        <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Waiting for Telegram verification...
+                        </span>
+                      )}
+                    </div>
+                    <Badge variant={isTokenExpired ? "rose" : "amber"}>
+                      <Clock className="h-3 w-3" />{" "}
+                      {isTokenExpired ? "Expired" : `Expires in ${formatCountdown(remainingMs)}`}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-center gap-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={generatedLink.qrDataUrl}
+                      alt="Telegram connection QR code"
+                      className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2 shadow-sm shrink-0"
+                    />
+                    <div className="flex-1 w-full space-y-3 text-xs">
+                      <div>
+                        <p className="text-slate-500 mb-1">Unique Verification Token (10 min • single-use)</p>
+                        <div className="flex items-center gap-1.5">
+                          <code className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 font-mono text-xs font-semibold tracking-wider">
+                            {generatedLink.token}
+                          </code>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyText(generatedLink.token, "token")}
+                            aria-label="Copy verification token"
+                          >
+                            {copiedField === "token" ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                        <p className="font-semibold text-slate-900 dark:text-white">How to connect:</p>
+                        <ol className="list-decimal pl-4 space-y-1">
+                          <li>
+                            Click <strong>Open in Telegram</strong> below or scan the QR code with your phone.
+                          </li>
+                          <li>
+                            Press <strong>Start</strong> in Telegram with <strong>@{generatedLink.botUsername}</strong>{" "}
+                            (or send <code>/start {generatedLink.token}</code>).
+                          </li>
+                          <li>This panel will automatically detect and confirm your connection.</li>
+                        </ol>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <a
+                      href={generatedLink.deepLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={isTokenExpired ? "pointer-events-none opacity-50" : undefined}
+                    >
+                      <Button size="sm" disabled={isTokenExpired}>
+                        <ExternalLink className="h-3.5 w-3.5" /> Open in Telegram
+                      </Button>
+                    </a>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => copyText(generatedLink.deepLink, "link")}
+                    >
+                      {copiedField === "link" ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      Copy Link
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={generateConnectionToken}
+                      disabled={generating}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${generating ? "animate-spin" : ""}`} />
+                      Generate New Token
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void loadStatus()}
+                    >
+                      Check Status
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Daily Report Preferences</CardTitle>
+          <CardDescription>Customize what your daily Telegram briefing contains.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium">Enable Daily Telegram Report</p>
+              <p className="text-xs text-slate-500">Sent automatically once per day when jobs are evaluated.</p>
+            </div>
+            <Switch
+              checked={Boolean(prefs.telegram_daily_enabled)}
+              onCheckedChange={(v) => setPrefs((p) => ({ ...p, telegram_daily_enabled: v }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Preferred Time</label>
+              <Input
+                type="time"
+                value={prefs.report_time || "09:00"}
+                onChange={(e) => setPrefs((p) => ({ ...p, report_time: e.target.value }))}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Timezone</label>
+              <Input
+                value={prefs.timezone || "UTC"}
+                onChange={(e) => setPrefs((p) => ({ ...p, timezone: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2.5 pt-2">
+            {[
+              ["include_job_details", "Include top matched job details"],
+              ["include_dream_companies", "Highlight Dream Company openings"],
+              ["include_failed_apps", "Include items needing manual action"],
+              ["include_stats", "Include cumulative application metrics"],
+              ["instant_alerts_enabled", "Send instant alerts for 85%+ Dream Company matches"],
+            ].map(([key, label]) => (
+              <div key={key} className="flex items-center justify-between text-sm">
+                <span>{label}</span>
+                <Switch
+                  checked={Boolean(prefs[key as keyof NotificationPreferences])}
+                  onCheckedChange={(v) => setPrefs((p) => ({ ...p, [key]: v }))}
+                />
+              </div>
+            ))}
+          </div>
+
+          <Button onClick={savePreferences} disabled={savingPrefs}>
+            {savingPrefs ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            Save Notification Preferences
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <CardTitle>Telegram Delivery History</CardTitle>
+          <CardDescription>Logs of daily reports and test notifications sent to your Telegram.</CardDescription>
         </CardHeader>
         <CardContent>
           {reports.length === 0 ? (
-            <p className="text-xs text-slate-500">No Telegram reports sent yet.</p>
+            <p className="text-sm text-slate-500">No Telegram reports delivered yet.</p>
           ) : (
-            <div className="space-y-3">
-              {reports.map((r) => (
+            <div className="space-y-2">
+              {reports.map((rep) => (
                 <div
-                  key={r.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 text-xs space-y-2"
+                  key={rep.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold capitalize">{r.report_type} report • {r.report_date}</span>
-                    <Badge variant={r.delivery_status === "sent" ? "emerald" : "rose"}>
-                      {r.delivery_status}
-                    </Badge>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={rep.delivery_status === "sent" ? "emerald" : "rose"}>
+                        {rep.delivery_status}
+                      </Badge>
+                      <span className="font-medium capitalize">{rep.report_type} Report</span>
+                      <span className="text-slate-500">{formatRelativeDate(rep.sent_at)}</span>
+                    </div>
+                    {rep.error_message && <p className="mt-1 text-red-500">{rep.error_message}</p>}
                   </div>
-                  <pre className="whitespace-pre-wrap font-mono text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#070D1B] p-3 rounded-lg max-h-40 overflow-y-auto">
-                    {r.report_content}
-                  </pre>
+                  <p className="text-slate-500 truncate max-w-md">
+                    {rep.report_content.replace(/<[^>]+>/g, " ").slice(0, 120)}...
+                  </p>
                 </div>
               ))}
             </div>

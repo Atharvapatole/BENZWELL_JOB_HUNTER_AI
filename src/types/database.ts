@@ -218,11 +218,15 @@ export interface TelegramConnection {
   id: string;
   user_id: string;
   telegram_chat_id: string | null;
+  telegram_user_id?: string | null;
   telegram_username: string | null;
   telegram_first_name: string | null;
   connected: boolean;
+  is_active?: boolean;
   connected_at: string | null;
+  verified_at?: string | null;
   disconnected_at: string | null;
+  last_error?: string | null;
 }
 
 export interface NotificationPreferences {

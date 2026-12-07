@@ -23,9 +23,10 @@ BENZWELL AI is a full-stack autonomous AI job discovery, matching, resume tailor
   - Never fabricates experience, degrees, or credentials.
   - Generates job-tailored `.pdf` resumes (`pdf-lib`) in private `resume-versions` storage, personalized cover letters, and draft application answers flagging sensitive legal/eligibility questions for user confirmation.
 - **Centralized Telegram Integration (`/api/telegram/*`)**:
-  - Superadmin configures one centralized Telegram Bot Token.
-  - Users connect via real single-use SHA-256 hashed QR codes (`https://t.me/<BOT>?start=<TOKEN>`) or direct deep link.
-  - Supports `/start`, `/status`, `/report`, `/jobs`, `/applications`, `/pause`, `/resume`, `/help` and real DB-backed daily reports.
+  - Superadmin configures one centralized Telegram Bot Token and Webhook URL/Secret.
+  - Users connect via cryptographically random single-use `BW-...` tokens stored as SHA-256 hashes with a 10-minute expiration (`https://t.me/<BOT>?start=<TOKEN>`), QR code, and automatic connection detection.
+  - Prevents linking one Telegram account to multiple BENZWELL accounts simultaneously and guards webhooks with `X-Telegram-Bot-Api-Secret-Token`.
+  - Supports `/start`, `/status`, `/report`, `/jobs`, `/applications`, `/pause`, `/resume`, `/help` and deduplicated DB-backed daily reports.
 - **Superadmin Control Plane (`/admin`)**:
   - Manage Groq / Gemini / OpenRouter API keys (AES-256-GCM encrypted in `admin_settings`), models, priorities, Telegram webhook registration, job sources, user management, global pause switch, audit logs, and 10 live diagnostic test tools.
 - **Automation Infrastructure (`cloudflare-worker/` & `/api/cron/daily`)**:
@@ -69,6 +70,7 @@ cp .env.example .env.local
    2. `supabase/migrations/002_storage_setup.sql` (creates private `resumes` and `resume-versions` buckets; if `NOTICE` indicates `storage.objects` policies were skipped, add the 4 policies in **Supabase Dashboard -> Storage -> Policies** using `auth.uid()::text = (storage.foldername(name))[1]`)
    3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
    4. `supabase/migrations/004_ai_model_discovery.sql` (dynamic AI model catalogue `ai_models`, task routing `ai_task_preferences`, and `FREE MODE` routing policy)
+   5. `supabase/migrations/005_telegram_verification.sql` (Telegram account uniqueness indexes, single-use token invalidation columns, and atomic `verify_and_connect_telegram` RPC)
 5. **Superadmin Panel (`/admin`)**:
    - Opens directly at `/admin` without requiring user-account creation or login.
    - For production security, protect `/admin` at your network/deployment edge (for example, Vercel Deployment Protection or Cloudflare Access).

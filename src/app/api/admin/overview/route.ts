@@ -89,6 +89,7 @@ export async function GET() {
       botUsername: telegramCfg.botUsername,
       enabled: telegramCfg.enabled,
       webhookConfigured: telegramCfg.webhookConfigured,
+      webhookUrl: telegramCfg.webhookUrl,
       lastWebhookActivity: telegramCfg.lastWebhookActivity,
       hasWebhookSecret: Boolean(telegramCfg.webhookSecret),
     },

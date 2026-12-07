@@ -47,6 +47,8 @@ interface AdminOverview {
     botUsername: string;
     enabled: boolean;
     webhookConfigured: boolean;
+    webhookUrl?: string | null;
+    hasWebhookSecret?: boolean;
     lastWebhookActivity: string | null;
   };
   jobSources: JobSourceConfigRecord[];
@@ -106,7 +108,14 @@ export function SuperadminConsole() {
   // Telegram form
   const [tgToken, setTgToken] = useState("");
   const [tgUsername, setTgUsername] = useState("");
+  const [tgWebhookUrl, setTgWebhookUrl] = useState("");
   const [tgWebhookSecret, setTgWebhookSecret] = useState("");
+  const [tgTestChatId, setTgTestChatId] = useState("");
+  const [tgWebhookInfo, setTgWebhookInfo] = useState<{
+    url?: string;
+    pending_update_count?: number;
+    last_error_message?: string;
+  } | null>(null);
 
   // Global settings
   const [globalPause, setGlobalPause] = useState(false);
@@ -129,6 +138,7 @@ export function SuperadminConsole() {
         const ov: AdminOverview = await ovRes.json();
         setOverview(ov);
         setTgUsername(ov.telegram.botUsername || "");
+        setTgWebhookUrl(ov.telegram.webhookUrl || "");
         const ga = ov.globalAutomation || {};
         setGlobalPause(Boolean(ga.global_pause));
         setDefaultLimit(Number(ga.default_daily_app_limit) || 10);
@@ -180,7 +190,9 @@ export function SuperadminConsole() {
         action,
         bot_token: tgToken,
         bot_username: tgUsername,
+        webhook_url: tgWebhookUrl,
         webhook_secret: tgWebhookSecret,
+        test_chat_id: tgTestChatId,
       }),
     });
     const data = await res.json();
@@ -188,7 +200,22 @@ export function SuperadminConsole() {
       toast.error(data.error || `Telegram ${action} failed`);
       return;
     }
-    toast.success(`Telegram ${action} succeeded!`);
+    if (data.webhookInfo) {
+      setTgWebhookInfo(data.webhookInfo);
+    }
+    if (action === "test" && data.bot?.username) {
+      toast.success(`Bot connected cleanly as @${data.bot.username}`);
+    } else if (action === "test_message") {
+      toast.success(`Test notification delivered to chat ${data.chatId}`);
+    } else if (action === "webhook_info") {
+      toast.success(
+        data.webhookInfo?.url
+          ? `Webhook active at ${data.webhookInfo.url}`
+          : "Telegram webhook is not currently set."
+      );
+    } else {
+      toast.success(`Telegram ${action.replaceAll("_", " ")} succeeded!`);
+    }
     setTgToken("");
     setTgWebhookSecret("");
     loadData();
@@ -335,22 +362,54 @@ export function SuperadminConsole() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-medium">Webhook Secret (Optional, auto-generated if empty)</label>
+                <label className="text-xs font-medium">Webhook URL</label>
+                <Input
+                  placeholder="https://your-app.vercel.app/api/telegram/webhook"
+                  value={tgWebhookUrl}
+                  onChange={(e) => setTgWebhookUrl(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">
+                  Webhook Secret {overview.telegram.hasWebhookSecret ? "(Stored — leave blank to keep current)" : "(Auto-generated if empty)"}
+                </label>
                 <Input
                   type="password"
-                  placeholder="Custom webhook secret token"
+                  placeholder="Custom X-Telegram-Bot-Api-Secret-Token"
                   value={tgWebhookSecret}
                   onChange={(e) => setTgWebhookSecret(e.target.value)}
                 />
               </div>
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1">
+                <p>Bot Connection Status: <strong>{overview.telegram.configured && overview.telegram.enabled ? `Ready (@${overview.telegram.botUsername || "unset"})` : "Not Configured"}</strong></p>
                 <p>Webhook Registered: <strong>{overview.telegram.webhookConfigured ? "Yes" : "No"}</strong></p>
+                <p>Webhook Endpoint: <strong className="font-mono">{tgWebhookInfo?.url || overview.telegram.webhookUrl || "Not set"}</strong></p>
                 <p>Last Webhook Activity: <strong>{formatRelativeDate(overview.telegram.lastWebhookActivity)}</strong></p>
+                {typeof tgWebhookInfo?.pending_update_count === "number" && (
+                  <p>Pending Telegram Updates: <strong>{tgWebhookInfo.pending_update_count}</strong></p>
+                )}
+                {tgWebhookInfo?.last_error_message && (
+                  <p className="text-red-500">Last Webhook Error: {tgWebhookInfo.last_error_message}</p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Test Message Target Chat ID (Optional — defaults to first connected user)</label>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="e.g. 123456789 (or leave empty)"
+                    value={tgTestChatId}
+                    onChange={(e) => setTgTestChatId(e.target.value)}
+                  />
+                  <Button variant="secondary" onClick={() => telegramAdminAction("test_message")}>
+                    Send Test Message
+                  </Button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => telegramAdminAction("save")}>Save Configuration</Button>
                 <Button variant="secondary" onClick={() => telegramAdminAction("test")}>Test Bot Connection</Button>
                 <Button variant="outline" onClick={() => telegramAdminAction("register_webhook")}>Register Webhook</Button>
+                <Button variant="outline" onClick={() => telegramAdminAction("webhook_info")}>Check Webhook Status</Button>
                 <Button variant="danger" onClick={() => telegramAdminAction("disconnect")}>Disconnect Bot</Button>
               </div>
             </CardContent>
