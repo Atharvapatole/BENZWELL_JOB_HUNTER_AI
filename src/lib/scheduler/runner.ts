@@ -296,6 +296,7 @@ export async function triggerDueScheduledUsers(params?: {
     params?.enqueueFn ??
     ((args) =>
       enqueueUserExecutionViaQStash({
+        admin,
         runId: args.runId,
         userId: args.userId,
         executionDate: args.executionDate,

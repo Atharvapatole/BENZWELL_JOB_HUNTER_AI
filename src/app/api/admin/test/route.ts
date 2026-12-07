@@ -5,6 +5,7 @@ import { callTelegramApi, getTelegramConfig } from "@/lib/telegram/service";
 import { remotiveAdapter } from "@/lib/jobs/adapters/remotive";
 import { parseResumeWithAi } from "@/lib/resume/parser";
 import { scoreJobMatch } from "@/lib/jobs/matcher";
+import { getQStashMaskedConfigStatus } from "@/lib/scheduler/qstash";
 
 export async function POST(request: Request) {
   const guard = await requireSuperadmin();
@@ -162,7 +163,8 @@ export async function POST(request: Request) {
     }
 
     if (target === "scheduled_worker") {
-      const [{ data: recentTasks }, { data: recentRuns }, { data: qstashHeartbeats }] = await Promise.all([
+      const [hasQStashStatus, { data: recentTasks }, { data: recentRuns }, { data: qstashHeartbeats }] = await Promise.all([
+        getQStashMaskedConfigStatus(admin),
         admin
           .from("job_discovery_tasks")
           .select("id, status, trigger_source, created_at")
@@ -180,17 +182,13 @@ export async function POST(request: Request) {
           .limit(1),
       ]);
       const hasCronSecret = Boolean(process.env.CRON_SECRET || process.env.WORKER_SHARED_SECRET);
-      const hasQStash = Boolean(
-        process.env.QSTASH_TOKEN &&
-          process.env.QSTASH_CURRENT_SIGNING_KEY &&
-          process.env.QSTASH_NEXT_SIGNING_KEY
-      );
+      const hasQStash = hasQStashStatus.allConfigured;
       return NextResponse.json({
         target,
         ok: hasCronSecret || hasQStash,
         latencyMs: Date.now() - start,
         details: `QStash: ${hasQStash ? "configured" : "missing keys"} (Heartbeats: ${(qstashHeartbeats || []).length}), Vercel Cron secret: ${hasCronSecret ? "set" : "unset"}. Runs: ${(recentRuns || []).length}, Tasks: ${(recentTasks || []).length}.`,
-        error: hasCronSecret || hasQStash ? null : "Configure QSTASH_* or CRON_SECRET env vars",
+        error: hasCronSecret || hasQStash ? null : "Configure QStash credentials in Superadmin or CRON_SECRET",
         testedAt: new Date().toISOString(),
       });
     }

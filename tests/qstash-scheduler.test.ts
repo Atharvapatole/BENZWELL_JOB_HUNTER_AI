@@ -9,9 +9,14 @@ import { encryptSecret } from "@/lib/crypto";
 import {
   CENTRAL_QSTASH_CRON,
   CENTRAL_QSTASH_SCHEDULE_ID,
+  clearQStashCredentials,
   enqueueUserExecutionViaQStash,
   getQStashEnvStatus,
+  getQStashMaskedConfigStatus,
+  loadQStashCredentials,
   registerCentralQStashSchedule,
+  saveQStashCredentials,
+  testQStashConnection,
   verifyQStashRequestSignature,
 } from "@/lib/scheduler/qstash";
 import {
@@ -598,5 +603,124 @@ describe("Timezone Scheduling, Multi-User Triggering, Recovery, Retries & Report
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS public.job_execution_logs");
     expect(sql).toContain("uq_scheduled_job_runs_user_date UNIQUE (user_id, execution_date)");
     expect(sql).toContain("claim_scheduled_job_run");
+  });
+
+  it("saves encrypted QStash credentials in Supabase, preserves untouched values on partial updates, verifies rotated DB signing keys, tests API connection safely, and clears cleanly", async () => {
+    delete process.env.QSTASH_TOKEN;
+    delete process.env.QSTASH_CURRENT_SIGNING_KEY;
+    delete process.env.QSTASH_NEXT_SIGNING_KEY;
+    process.env.NEXT_PUBLIC_APP_URL = "https://benzwell.example.com";
+
+    const supabase = createQStashMockSupabase();
+
+    // 1. Save all three credentials via Superadmin backend helper
+    const saved = await saveQStashCredentials({
+      admin: supabase,
+      qstashToken: "eyJVc3Rhc2hUb2tlblRlc3QxMjM0NTY3ODkw",
+      qstashCurrentSigningKey: "sig_current_superadmin_key_123456",
+      qstashNextSigningKey: "sig_next_superadmin_key_123456",
+    });
+    expect(saved.ok).toBe(true);
+    expect(saved.updatedFields).toEqual([
+      "QSTASH_TOKEN",
+      "QSTASH_CURRENT_SIGNING_KEY",
+      "QSTASH_NEXT_SIGNING_KEY",
+    ]);
+
+    // Raw DB row must store encrypted values, never plaintext!
+    const rawRow = supabase.db.admin_settings.find((r) => r.setting_key === "qstash_secrets");
+    expect(JSON.stringify(rawRow)).not.toContain("eyJVc3Rhc2hUb2tlblRlc3QxMjM0NTY3ODkw");
+    expect(JSON.stringify(rawRow)).not.toContain("sig_current_superadmin_key_123456");
+
+    // 2. Masked status never exposes full plaintext secrets
+    const masked1 = await getQStashMaskedConfigStatus(supabase);
+    expect(masked1.allConfigured).toBe(true);
+    expect(masked1.tokenSource).toBe("superadmin");
+    expect(masked1.tokenMasked).not.toContain("TokenTest");
+    expect(masked1.tokenMasked).toContain("••••");
+
+    // 3. Partial update with blank fields preserves existing saved credentials
+    const partial = await saveQStashCredentials({
+      admin: supabase,
+      qstashToken: "",
+      qstashCurrentSigningKey: "   ",
+      qstashNextSigningKey: "sig_rotated_next_key_987654",
+    });
+    expect(partial.ok).toBe(true);
+    expect(partial.updatedFields).toEqual(["QSTASH_NEXT_SIGNING_KEY"]);
+
+    const resolved = await loadQStashCredentials(supabase);
+    expect(resolved.token).toBe("eyJVc3Rhc2hUb2tlblRlc3QxMjM0NTY3ODkw");
+    expect(resolved.currentSigningKey).toBe("sig_current_superadmin_key_123456");
+    expect(resolved.nextSigningKey).toBe("sig_rotated_next_key_987654");
+
+    // 4. Request signed with rotated NEXT signing key verifies cleanly via DB secrets even with empty env!
+    const triggerUrl = "https://benzwell.example.com/api/scheduler/trigger";
+    const body = JSON.stringify({ source: "qstash" });
+    const rotatedSig = await signTestQStashJwt({
+      signingKey: "sig_rotated_next_key_987654",
+      url: triggerUrl,
+      body,
+    });
+    const sigRes = await verifyQStashRequestSignature({
+      request: new Request(triggerUrl, {
+        method: "POST",
+        headers: { "Upstash-Signature": rotatedSig },
+        body,
+      }),
+      rawBody: body,
+      endpointPath: "/api/scheduler/trigger",
+      admin: supabase,
+    });
+    expect(sigRes.ok).toBe(true);
+
+    // 5. Test Connection calls schedules.list() (GET) and never creates duplicate schedules
+    let createCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const u = String(input);
+        if (init?.method === "POST" && u.includes("/v2/schedules")) createCalls++;
+        if (u.includes("/v2/schedules")) {
+          const auth = new Headers(init?.headers).get("Authorization");
+          if (auth !== "Bearer eyJVc3Rhc2hUb2tlblRlc3QxMjM0NTY3ODkw") {
+            return new Response(JSON.stringify({ error: "Invalid token" }), { status: 401 });
+          }
+          return new Response(
+            JSON.stringify([
+              {
+                scheduleId: CENTRAL_QSTASH_SCHEDULE_ID,
+                cron: CENTRAL_QSTASH_CRON,
+                destination: triggerUrl,
+                isPaused: false,
+              },
+            ]),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response("{}", { status: 404 });
+      })
+    );
+
+    const testOk = await testQStashConnection({ admin: supabase });
+    expect(testOk.ok).toBe(true);
+    expect(testOk.qstashApi).toBe("Connected");
+    expect(testOk.signingKeys).toBe("Configured");
+    expect(testOk.schedulerRegistration).toBe("Registered");
+    expect(createCalls).toBe(0);
+
+    // Invalid token reports Failed cleanly
+    const testBad = await testQStashConnection({
+      admin: supabase,
+      override: { qstashToken: "wrong_token_123" },
+    });
+    expect(testBad.ok).toBe(false);
+    expect(testBad.qstashApi).toBe("Failed");
+
+    // 6. Clear removes stored DB credentials cleanly
+    await clearQStashCredentials(supabase);
+    const maskedAfterClear = await getQStashMaskedConfigStatus(supabase);
+    expect(maskedAfterClear.allConfigured).toBe(false);
+    expect(maskedAfterClear.tokenConfigured).toBe(false);
   });
 });

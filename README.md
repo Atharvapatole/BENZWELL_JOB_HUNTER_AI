@@ -52,6 +52,7 @@ cp .env.example .env.local
 - `CRON_SECRET` / `WORKER_SHARED_SECRET`
 
 ### Optional Credentials (can also be configured in Superadmin Panel)
+- `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` (can be saved encrypted in **Superadmin -> QStash & Automation -> Upstash QStash Configuration & Credentials** or set as Vercel environment variables)
 - `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`
 - `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`
@@ -102,9 +103,9 @@ npm run dev
    - `QSTASH_CURRENT_SIGNING_KEY` and `QSTASH_NEXT_SIGNING_KEY`
    - `CRON_SECRET` (random 32+ char hex secret — also secures Vercel fallback crons & `/api/scheduler/register`)
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`
-3. **Register the Central Upstash QStash Schedule (Once):**
-   - Open **Superadmin (`/admin`) -> Automation & Discovery -> Upstash QStash Central Scheduler** and click **Register / Sync Central QStash Schedule**.
-   - Or trigger `POST https://your-app.vercel.app/api/scheduler/register` with header `Authorization: Bearer <CRON_SECRET>`.
+3. **Configure Credentials & Register Central QStash Schedule:**
+   - Open **Superadmin (`/admin`) -> QStash & Automation -> Upstash QStash Configuration & Credentials**, enter `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, and `QSTASH_NEXT_SIGNING_KEY` (encrypted server-side in `admin_settings`), and click **Save Configuration** then **Test Connection**. (Alternatively, set them in Vercel Environment Variables.)
+   - Under **Upstash QStash Central Scheduler**, click **Register / Sync Central QStash Schedule** (or call `POST /api/scheduler/register`).
    - This idempotently creates ONE QStash recurring schedule (`scheduleId: "benzwell-central-daily-trigger"`, cron `"* * * * *"`) calling `/api/scheduler/trigger`. Every minute, `/api/scheduler/trigger` verifies the `Upstash-Signature` header via `@upstash/qstash` `Receiver`, evaluates every user's configured time + IANA timezone (default `08:00 Asia/Kolkata`), prevents duplicate local-date executions via `uq_scheduled_job_runs_user_date`, recovers missed runs, and publishes per-user background jobs to `/api/scheduler/execute`.
 4. **Vercel Cron Fallback (`vercel.json`):**
    - Fallback crons remain configured at `/api/cron/daily-job-search` (`30 2 * * *`) and `/api/cron/retry-and-catchup` (`0 8 * * *`), compatible with both Vercel Hobby (2 daily crons) and Pro plans.

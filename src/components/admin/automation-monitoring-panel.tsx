@@ -3,13 +3,18 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
+  KeyRound,
   Loader2,
   Play,
   RefreshCw,
   RotateCcw,
   Send,
   Sliders,
+  Trash2,
   X,
   Zap,
 } from "lucide-react";
@@ -91,6 +96,30 @@ interface AutomationMonitoringData {
   usersList: Array<{ id: string; full_name: string; email: string }>;
 }
 
+interface MaskedQStashCredsState {
+  allConfigured: boolean;
+  tokenConfigured: boolean;
+  tokenMasked: string;
+  tokenSource: "superadmin" | "env" | "none";
+  currentKeyConfigured: boolean;
+  currentKeyMasked: string;
+  currentKeySource: "superadmin" | "env" | "none";
+  nextKeyConfigured: boolean;
+  nextKeyMasked: string;
+  nextKeySource: "superadmin" | "env" | "none";
+}
+
+interface QStashTestOutcome {
+  ok: boolean;
+  qstashApi: "Connected" | "Failed";
+  signingKeys: "Configured" | "Partial" | "Missing";
+  schedulerRegistration: "Registered" | "Not Registered";
+  lastConnectionTest: string;
+  scheduleId: string | null;
+  scheduleCount: number;
+  error: string | null;
+}
+
 interface SchedulerHealthData {
   systemHealth: {
     supabaseConnected: boolean;
@@ -99,6 +128,7 @@ interface SchedulerHealthData {
       envConfigured: boolean;
       hasToken: boolean;
       hasSigningKeys: boolean;
+      credentials?: MaskedQStashCredsState;
       qstashConnected: boolean;
       scheduleRegistered: boolean;
       scheduleId: string | null;
@@ -108,6 +138,9 @@ interface SchedulerHealthData {
       nextScheduleTime: string | null;
       lastScheduleTime: string | null;
       lastRegisteredAt: string | null;
+      lastTestedAt?: string | null;
+      lastTestOk?: boolean | null;
+      lastTestError?: string | null;
       qstashError: string | null;
     };
     lastHeartbeat: {
@@ -184,10 +217,21 @@ export function AutomationMonitoringPanel({
 }) {
   const [data, setData] = useState<AutomationMonitoringData | null>(null);
   const [qstashHealth, setQstashHealth] = useState<SchedulerHealthData | null>(null);
+  const [qstashCreds, setQstashCreds] = useState<MaskedQStashCredsState | null>(null);
   const [inspectedUserId, setInspectedUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [filterUserId, setFilterUserId] = useState("");
+
+  // QStash Credential form inputs (never pre-filled with real secrets)
+  const [qstashTokenInput, setQstashTokenInput] = useState("");
+  const [qstashCurrentKeyInput, setQstashCurrentKeyInput] = useState("");
+  const [qstashNextKeyInput, setQstashNextKeyInput] = useState("");
+  const [showQstashToken, setShowQstashToken] = useState(false);
+  const [showCurrentKey, setShowCurrentKey] = useState(false);
+  const [showNextKey, setShowNextKey] = useState(false);
+  const [confirmClearQStash, setConfirmClearQStash] = useState(false);
+  const [qstashTestResult, setQstashTestResult] = useState<QStashTestOutcome | null>(null);
 
   // Editable schedule & weights
   const [schedTime, setSchedTime] = useState("08:00");
@@ -205,17 +249,21 @@ export function AutomationMonitoringPanel({
 
   const fetchSnapshot = useCallback(async (uid: string) => {
     const qs = uid ? `?userId=${encodeURIComponent(uid)}` : "";
-    const [autoRes, healthRes] = await Promise.all([
+    const [autoRes, healthRes, credsRes] = await Promise.all([
       fetch(`/api/admin/automation${qs}`, { cache: "no-store" }),
       fetch(`/api/scheduler/health${qs}`, { cache: "no-store" }),
+      fetch("/api/admin/qstash", { cache: "no-store" }),
     ]);
     const autoData = autoRes.ok ? ((await autoRes.json()) as AutomationMonitoringData) : null;
     const healthData = healthRes.ok ? ((await healthRes.json()) as SchedulerHealthData) : null;
-    return { autoData, healthData };
+    const credsData = credsRes.ok
+      ? ((await credsRes.json()) as { credentials?: MaskedQStashCredsState })
+      : null;
+    return { autoData, healthData, credsData };
   }, []);
 
   const refresh = useCallback(async () => {
-    const { autoData, healthData } = await fetchSnapshot(filterUserId);
+    const { autoData, healthData, credsData } = await fetchSnapshot(filterUserId);
     if (autoData) {
       setData(autoData);
       setSchedTime(autoData.scheduler.time || "08:00");
@@ -224,13 +272,17 @@ export function AutomationMonitoringPanel({
       setWeights(autoData.matchingWeights);
     }
     if (healthData) setQstashHealth(healthData);
+    if (credsData?.credentials) setQstashCreds(credsData.credentials);
+    else if (healthData?.systemHealth.qstash.credentials) {
+      setQstashCreds(healthData.systemHealth.qstash.credentials);
+    }
     setLoading(false);
   }, [fetchSnapshot, filterUserId]);
 
   useEffect(() => {
     let active = true;
     fetchSnapshot(filterUserId)
-      .then(({ autoData, healthData }) => {
+      .then(({ autoData, healthData, credsData }) => {
         if (!active) return;
         if (autoData) {
           setData(autoData);
@@ -240,6 +292,10 @@ export function AutomationMonitoringPanel({
           setWeights(autoData.matchingWeights);
         }
         if (healthData) setQstashHealth(healthData);
+        if (credsData?.credentials) setQstashCreds(credsData.credentials);
+        else if (healthData?.systemHealth.qstash.credentials) {
+          setQstashCreds(healthData.systemHealth.qstash.credentials);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -248,6 +304,61 @@ export function AutomationMonitoringPanel({
       active = false;
     };
   }, [fetchSnapshot, filterUserId]);
+
+  async function qstashCredAction(action: "save" | "update" | "test" | "clear") {
+    setBusyAction(`creds_${action}`);
+    try {
+      const res = await fetch("/api/admin/qstash", {
+        method: action === "clear" ? "DELETE" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body:
+          action === "clear"
+            ? undefined
+            : JSON.stringify({
+                action,
+                qstash_token: qstashTokenInput,
+                qstash_current_signing_key: qstashCurrentKeyInput,
+                qstash_next_signing_key: qstashNextKeyInput,
+              }),
+      });
+      const json = await res.json();
+
+      if (action === "test") {
+        setQstashTestResult(json as QStashTestOutcome);
+        if (!res.ok || !json.ok) {
+          toast.error(json.error || "QStash connection test failed.");
+        } else {
+          toast.success(
+            `QStash API connected (${json.scheduleCount ?? 0} schedule(s), Signing keys: ${json.signingKeys}).`
+          );
+        }
+        await refresh();
+        return;
+      }
+
+      if (!res.ok) {
+        toast.error(json.error || `QStash credential ${action} failed`);
+        return;
+      }
+
+      if (action === "clear") {
+        setConfirmClearQStash(false);
+        setQstashTestResult(null);
+        toast.success("Saved QStash credentials cleared from database.");
+      } else {
+        setQstashTokenInput("");
+        setQstashCurrentKeyInput("");
+        setQstashNextKeyInput("");
+        toast.success(
+          `Saved QStash credentials (${(json.updatedFields || []).join(", ") || "updated"}).`
+        );
+      }
+      if (json.credentials) setQstashCreds(json.credentials);
+      await refresh();
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function qstashRegisterAction(action: "register" | "pause" | "resume") {
     setBusyAction(`qstash_${action}`);
@@ -376,6 +487,248 @@ export function AutomationMonitoringPanel({
             </Button>
           </div>
         </CardHeader>
+      </Card>
+
+      {/* Dedicated Superadmin QStash Credentials Configuration Card */}
+      <Card className="border-emerald-500/30">
+        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-emerald-500" />
+              Upstash QStash Configuration &amp; Credentials
+            </CardTitle>
+            <CardDescription>
+              Save and rotate QSTASH_TOKEN and signing keys securely. Stored encrypted server-side with AES-256-GCM; never exposed to clients.
+            </CardDescription>
+          </div>
+          <Badge variant={qstashCreds?.allConfigured ? "emerald" : "amber"}>
+            {qstashCreds?.allConfigured ? "All Credentials Configured" : "Credentials Incomplete"}
+          </Badge>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-3">
+            {/* QSTASH_TOKEN */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label className="font-semibold">QSTASH_TOKEN</label>
+                <Badge variant={qstashCreds?.tokenConfigured ? "emerald" : "rose"}>
+                  {qstashCreds?.tokenConfigured
+                    ? `Configured (${qstashCreds.tokenMasked})`
+                    : "Not Set"}
+                </Badge>
+              </div>
+              <div className="relative">
+                <Input
+                  type={showQstashToken ? "text" : "password"}
+                  autoComplete="off"
+                  placeholder={
+                    qstashCreds?.tokenConfigured
+                      ? "Leave blank to keep existing token"
+                      : "Enter QSTASH_TOKEN"
+                  }
+                  value={qstashTokenInput}
+                  onChange={(e) => setQstashTokenInput(e.target.value)}
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowQstashToken((v) => !v)}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Toggle QSTASH_TOKEN visibility"
+                >
+                  {showQstashToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Source: {qstashCreds?.tokenSource || "none"}
+              </p>
+            </div>
+
+            {/* QSTASH_CURRENT_SIGNING_KEY */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label className="font-semibold">QSTASH_CURRENT_SIGNING_KEY</label>
+                <Badge variant={qstashCreds?.currentKeyConfigured ? "emerald" : "rose"}>
+                  {qstashCreds?.currentKeyConfigured
+                    ? `Configured (${qstashCreds.currentKeyMasked})`
+                    : "Not Set"}
+                </Badge>
+              </div>
+              <div className="relative">
+                <Input
+                  type={showCurrentKey ? "text" : "password"}
+                  autoComplete="off"
+                  placeholder={
+                    qstashCreds?.currentKeyConfigured
+                      ? "Leave blank to keep existing key"
+                      : "Enter QSTASH_CURRENT_SIGNING_KEY"
+                  }
+                  value={qstashCurrentKeyInput}
+                  onChange={(e) => setQstashCurrentKeyInput(e.target.value)}
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrentKey((v) => !v)}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Toggle current signing key visibility"
+                >
+                  {showCurrentKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Source: {qstashCreds?.currentKeySource || "none"}
+              </p>
+            </div>
+
+            {/* QSTASH_NEXT_SIGNING_KEY */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <label className="font-semibold">QSTASH_NEXT_SIGNING_KEY</label>
+                <Badge variant={qstashCreds?.nextKeyConfigured ? "emerald" : "amber"}>
+                  {qstashCreds?.nextKeyConfigured
+                    ? `Configured (${qstashCreds.nextKeyMasked})`
+                    : "Not Set"}
+                </Badge>
+              </div>
+              <div className="relative">
+                <Input
+                  type={showNextKey ? "text" : "password"}
+                  autoComplete="off"
+                  placeholder={
+                    qstashCreds?.nextKeyConfigured
+                      ? "Leave blank to keep existing key"
+                      : "Enter QSTASH_NEXT_SIGNING_KEY"
+                  }
+                  value={qstashNextKeyInput}
+                  onChange={(e) => setQstashNextKeyInput(e.target.value)}
+                  className="pr-9"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNextKey((v) => !v)}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  aria-label="Toggle next signing key visibility"
+                >
+                  {showNextKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Source: {qstashCreds?.nextKeySource || "none"}
+              </p>
+            </div>
+          </div>
+
+          {/* Live Test Connection Telemetry */}
+          {(qstashTestResult || qstashHealth?.systemHealth.qstash.lastTestedAt) && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 text-xs grid gap-2 sm:grid-cols-4">
+              <div>
+                <p className="text-slate-500">QStash API</p>
+                <p
+                  className={`font-semibold ${
+                    (qstashTestResult?.qstashApi ||
+                      (qstashHealth?.systemHealth.qstash.lastTestOk ? "Connected" : "Failed")) ===
+                    "Connected"
+                      ? "text-emerald-500"
+                      : "text-rose-500"
+                  }`}
+                >
+                  {qstashTestResult?.qstashApi ||
+                    (qstashHealth?.systemHealth.qstash.lastTestOk ? "Connected" : "Failed")}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Signing Keys</p>
+                <p className="font-semibold">
+                  {qstashTestResult?.signingKeys ||
+                    (qstashCreds?.currentKeyConfigured && qstashCreds?.nextKeyConfigured
+                      ? "Configured"
+                      : qstashCreds?.currentKeyConfigured
+                        ? "Partial"
+                        : "Missing")}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Scheduler Registration</p>
+                <p className="font-semibold">
+                  {qstashTestResult?.schedulerRegistration ||
+                    (qstashHealth?.systemHealth.qstash.scheduleRegistered
+                      ? "Registered"
+                      : "Not Registered")}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">Last Connection Test</p>
+                <p className="font-semibold">
+                  {formatRelativeDate(
+                    qstashTestResult?.lastConnectionTest ||
+                      qstashHealth?.systemHealth.qstash.lastTestedAt
+                  )}
+                </p>
+              </div>
+              {(qstashTestResult?.error || qstashHealth?.systemHealth.qstash.lastTestError) && (
+                <p className="sm:col-span-4 text-rose-500">
+                  Error:{" "}
+                  {qstashTestResult?.error || qstashHealth?.systemHealth.qstash.lastTestError}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              onClick={() => qstashCredAction("save")}
+              loading={busyAction === "creds_save"}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" /> Save Configuration
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => qstashCredAction("update")}
+              loading={busyAction === "creds_update"}
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Update Configuration
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => qstashCredAction("test")}
+              loading={busyAction === "creds_test"}
+            >
+              <Zap className="h-3.5 w-3.5" /> Test Connection
+            </Button>
+            {!confirmClearQStash ? (
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setConfirmClearQStash(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear Configuration
+              </Button>
+            ) : (
+              <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs">
+                <span className="text-rose-500 font-medium">Confirm clear DB secrets?</span>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => qstashCredAction("clear")}
+                  loading={busyAction === "creds_clear"}
+                >
+                  Yes, Clear
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirmClearQStash(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            )}
+          </div>
+        </CardContent>
       </Card>
 
       {/* Upstash QStash Central Scheduler & Per-User Execution Monitoring */}

@@ -249,7 +249,7 @@ export function SuperadminConsole() {
 
   const tabs = [
     { id: "overview", label: "Overview", icon: Activity },
-    { id: "automation", label: "Automation & Discovery", icon: Play },
+    { id: "automation", label: "QStash & Automation", icon: Play },
     { id: "ai", label: "AI Providers", icon: Bot },
     { id: "telegram", label: "Telegram Config", icon: Send },
     { id: "sources", label: "Job Sources & Limits", icon: Settings2 },
