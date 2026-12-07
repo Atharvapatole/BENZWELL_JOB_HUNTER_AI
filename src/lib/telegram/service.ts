@@ -463,6 +463,10 @@ export async function invalidatePreviousTelegramTokens(
 export interface DailyReportContext {
   discoveredCount?: number;
   relevantCount?: number;
+  applicationsSubmitted?: number;
+  applicationsFailed?: number;
+  executionStatus?: string;
+  searchDate?: string;
   sourceErrors?: Record<string, string>;
   failedCompletely?: boolean;
   failureReason?: string;
@@ -479,12 +483,14 @@ export async function buildDailyReportForUser(
   const todayStart = new Date();
   todayStart.setUTCHours(0, 0, 0, 0);
   const startIso = todayStart.toISOString();
-  const displayDate = new Date().toLocaleDateString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  const displayDate =
+    context?.searchDate ||
+    new Date().toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    });
 
   const [
     { data: profile },
@@ -503,21 +509,26 @@ export async function buildDailyReportForUser(
       .limit(50),
     admin
       .from("applications")
-      .select("application_status, updated_at, job:jobs(title, company)")
+      .select("application_status, updated_at, job:jobs(title, company, application_url)")
       .eq("user_id", userId)
       .gte("updated_at", startIso),
   ]);
 
+  const userName = escapeHtml(profile?.full_name || "BENZWELL User");
+
   if (context?.failedCompletely) {
     return [
-      `<b>BENZWELL AI — DAILY JOB REPORT</b>`,
-      `Date: ${displayDate} (Asia/Kolkata)`,
-      `Hello ${escapeHtml(profile?.full_name || "there")},`,
+      `<b>BENZWELL AI JOB HUNTER</b>`,
+      `<b>Daily Job Search Report</b>`,
+      ``,
+      `• <b>Search Date:</b> ${escapeHtml(displayDate)}`,
+      `• <b>User:</b> ${userName}`,
+      `• <b>Execution Status:</b> Failed`,
       ``,
       `⚠️ <b>Daily Job Discovery Failed</b>`,
       `Reason: ${escapeHtml(context.failureReason || "Temporary job source or system error.")}`,
       ``,
-      `Our scheduler has logged this failure and queued an automatic retry with exponential backoff. Your existing saved matches remain safe in your dashboard.`,
+      `Our scheduler has logged this failure and queued an automatic retry. Your existing saved matches remain safe in your dashboard.`,
     ].join("\n");
   }
 
@@ -542,28 +553,30 @@ export async function buildDailyReportForUser(
 
   const discoveredTotal = context?.discoveredCount ?? allMatches.length;
   const relevantTotal = context?.relevantCount ?? relevantMatches.length;
+  const submittedTotal = context?.applicationsSubmitted ?? applied.length;
+  const failedAppsTotal = context?.applicationsFailed ?? failed.length;
+  const execStatus =
+    context?.executionStatus ||
+    (profile?.automation_suspended || profile?.account_status === "suspended"
+      ? "Suspended"
+      : prefs?.agent_active
+        ? "Completed"
+        : "Completed");
 
   const lines: string[] = [
-    `<b>BENZWELL AI — DAILY JOB REPORT</b>`,
-    `Date: ${displayDate} (Asia/Kolkata)`,
-    `Hello ${escapeHtml(profile?.full_name || "there")}! Here is your real daily activity:`,
+    `<b>BENZWELL AI JOB HUNTER</b>`,
+    `<b>Daily Job Search Report</b>`,
     ``,
-    `• <b>Agent Status:</b> ${
-      profile?.automation_suspended || profile?.account_status === "suspended"
-        ? "Suspended by Admin"
-        : prefs?.agent_active
-          ? "Active"
-          : "Paused"
-    }`,
-    `• <b>Jobs Discovered Today:</b> ${discoveredTotal}`,
-    `• <b>Relevant Jobs Found (50%+):</b> ${relevantTotal}`,
-    `• <b>Excellent Matches (80–100):</b> ${excellentMatches.length}`,
-    `• <b>Good Matches (65–79):</b> ${goodMatches.length}`,
-    `• <b>Dream Company Opportunities:</b> ${dreamHits.length}`,
-    `• <b>Other Company Opportunities:</b> ${otherCompanyHits.length}`,
-    `• <b>Applications Submitted:</b> ${applied.length}`,
-    `• <b>Applications Pending:</b> ${pending.length}`,
-    `• <b>Application Failures / Manual:</b> ${failed.length}`,
+    `• <b>Search Date:</b> ${escapeHtml(displayDate)}`,
+    `• <b>User Name:</b> ${userName}`,
+    `• <b>Execution Status:</b> ${escapeHtml(execStatus)}`,
+    `• <b>Jobs Discovered:</b> ${discoveredTotal}`,
+    `• <b>Relevant Jobs (50%+):</b> ${relevantTotal}`,
+    `• <b>Excellent / Good Matches:</b> ${excellentMatches.length} / ${goodMatches.length}`,
+    `• <b>Dream Company / Other Matches:</b> ${dreamHits.length} / ${otherCompanyHits.length}`,
+    `• <b>Applications Successfully Submitted:</b> ${submittedTotal}`,
+    `• <b>Applications Pending Review:</b> ${pending.length}`,
+    `• <b>Failed Applications / Manual Required:</b> ${failedAppsTotal}`,
   ];
 
   if (relevantMatches.length > 0) {

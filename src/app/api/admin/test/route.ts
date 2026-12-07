@@ -162,7 +162,7 @@ export async function POST(request: Request) {
     }
 
     if (target === "scheduled_worker") {
-      const [{ data: recentTasks }, { data: recentRuns }] = await Promise.all([
+      const [{ data: recentTasks }, { data: recentRuns }, { data: qstashHeartbeats }] = await Promise.all([
         admin
           .from("job_discovery_tasks")
           .select("id, status, trigger_source, created_at")
@@ -173,16 +173,24 @@ export async function POST(request: Request) {
           .select("id, status, schedule_date")
           .order("created_at", { ascending: false })
           .limit(3),
+        admin
+          .from("scheduler_heartbeat")
+          .select("id, status, last_triggered_at")
+          .order("last_triggered_at", { ascending: false })
+          .limit(1),
       ]);
       const hasCronSecret = Boolean(process.env.CRON_SECRET || process.env.WORKER_SHARED_SECRET);
+      const hasQStash = Boolean(
+        process.env.QSTASH_TOKEN &&
+          process.env.QSTASH_CURRENT_SIGNING_KEY &&
+          process.env.QSTASH_NEXT_SIGNING_KEY
+      );
       return NextResponse.json({
         target,
-        ok: hasCronSecret,
+        ok: hasCronSecret || hasQStash,
         latencyMs: Date.now() - start,
-        details: hasCronSecret
-          ? `Cron endpoints (/api/cron/daily-job-search, /api/cron/retry-and-catchup) secured. Runs: ${(recentRuns || []).length}, Discovery tasks: ${(recentTasks || []).length}.`
-          : "CRON_SECRET or WORKER_SHARED_SECRET is not set in environment variables.",
-        error: hasCronSecret ? null : "Missing CRON_SECRET / WORKER_SHARED_SECRET",
+        details: `QStash: ${hasQStash ? "configured" : "missing keys"} (Heartbeats: ${(qstashHeartbeats || []).length}), Vercel Cron secret: ${hasCronSecret ? "set" : "unset"}. Runs: ${(recentRuns || []).length}, Tasks: ${(recentTasks || []).length}.`,
+        error: hasCronSecret || hasQStash ? null : "Configure QSTASH_* or CRON_SECRET env vars",
         testedAt: new Date().toISOString(),
       });
     }

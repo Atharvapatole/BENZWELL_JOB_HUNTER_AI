@@ -674,7 +674,8 @@ describe("Test B, C, D & E — Daily Scheduling, Queue Retries, User Isolation, 
     // Verify User Isolation in delivered Telegram messages!
     const priyaReport = delivered.find((d) => String(d.chat_id) === "101");
     const rohanReport = delivered.find((d) => String(d.chat_id) === "202");
-    expect(priyaReport?.text).toContain("BENZWELL AI — DAILY JOB REPORT");
+    expect(priyaReport?.text).toContain("BENZWELL AI JOB HUNTER");
+    expect(priyaReport?.text).toContain("Daily Job Search Report");
     expect(priyaReport?.text).toContain("DataCo");
     expect(priyaReport?.text).not.toContain("DesignCo");
     expect(rohanReport?.text).toContain("DesignCo");

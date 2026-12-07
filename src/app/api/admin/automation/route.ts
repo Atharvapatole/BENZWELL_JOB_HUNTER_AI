@@ -9,6 +9,11 @@ import {
   loadSchedulerConfig,
   processQueuedDiscoveryTasks,
 } from "@/lib/jobs/scheduler";
+import {
+  executeScheduledJobRun,
+  syncUserJobSchedule,
+  triggerDueScheduledUsers,
+} from "@/lib/scheduler/runner";
 import { writeAuditLog } from "@/lib/supabase/admin";
 import { sendDailyReportToUser } from "@/lib/telegram/service";
 
@@ -150,6 +155,81 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || "");
+
+  if (action === "run_qstash_sweep") {
+    const targetUid = typeof body.userId === "string" && body.userId ? body.userId : null;
+    const sweep = await triggerDueScheduledUsers({
+      admin,
+      source: "admin_manual",
+      forceUserIds: targetUid ? [targetUid] : undefined,
+    });
+    await writeAuditLog({
+      userId,
+      actorId: userId,
+      action: "admin.qstash_manual_sweep",
+      metadata: { targetUid, sweep },
+    });
+    return NextResponse.json({ success: true, sweep });
+  }
+
+  if (action === "retry_scheduled_run") {
+    const executionId = String(body.executionId || "").trim();
+    if (!executionId) {
+      return NextResponse.json({ error: "executionId is required" }, { status: 400 });
+    }
+    try {
+      const execRes = await executeScheduledJobRun({
+        admin,
+        executionId,
+      });
+      await writeAuditLog({
+        userId,
+        actorId: userId,
+        action: "admin.scheduled_run_retried",
+        resourceId: executionId,
+        metadata: execRes,
+      });
+      return NextResponse.json({ success: true, execRes });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Retry failed" },
+        { status: 500 }
+      );
+    }
+  }
+
+  if (action === "toggle_user_schedule") {
+    const targetUid = String(body.userId || "").trim();
+    const enabled = Boolean(body.enabled);
+    if (!targetUid) {
+      return NextResponse.json({ error: "userId is required" }, { status: 400 });
+    }
+    const { data: prefRow } = await admin
+      .from("job_preferences")
+      .select("search_schedule_time, preferred_timezone")
+      .eq("user_id", targetUid)
+      .maybeSingle();
+
+    await admin
+      .from("job_preferences")
+      .update({ agent_active: enabled })
+      .eq("user_id", targetUid);
+
+    await syncUserJobSchedule(admin, targetUid, {
+      agent_active: enabled,
+      auto_search_enabled: true,
+      search_schedule_time: prefRow?.search_schedule_time || "08:00",
+      preferred_timezone: prefRow?.preferred_timezone || "Asia/Kolkata",
+    });
+
+    await writeAuditLog({
+      userId: targetUid,
+      actorId: userId,
+      action: enabled ? "admin.user_schedule_resumed" : "admin.user_schedule_paused",
+    });
+
+    return NextResponse.json({ success: true, userId: targetUid, enabled });
+  }
 
   if (action === "run_daily") {
     const enqueueResult = await enqueueDailyDiscoveryTasks({

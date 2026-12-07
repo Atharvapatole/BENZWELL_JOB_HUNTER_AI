@@ -61,10 +61,16 @@ export async function PATCH(request: Request) {
       .update({ automation_suspended: body.automation_suspended })
       .eq("id", targetUserId);
     if (body.automation_suspended) {
-      await admin
-        .from("job_preferences")
-        .update({ agent_active: false })
-        .eq("user_id", targetUserId);
+      await Promise.all([
+        admin
+          .from("job_preferences")
+          .update({ agent_active: false })
+          .eq("user_id", targetUserId),
+        admin
+          .from("user_job_schedules")
+          .update({ enabled: false })
+          .eq("user_id", targetUserId),
+      ]);
     }
   }
 

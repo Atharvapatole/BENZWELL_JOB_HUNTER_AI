@@ -267,3 +267,203 @@ CRITICAL RULES:
 
   return { application: appRow as ApplicationRecord, created: true, usedAi };
 }
+
+/**
+ * Safely processes an eligible matched job during scheduled daily runs:
+ * - Never submits duplicate applications for the same user + job
+ * - Enforces daily application limits and global/user auto-apply consent
+ * - Never marks an application as "Applied" unless an authorized integration confirms submission
+ */
+export async function processAutomatedApplicationForMatch(params: {
+  userId: string;
+  jobId: string;
+  dailyLimit: number;
+  autoPrepareEnabled: boolean;
+  autoApplyEnabled: boolean;
+  globallyAutoApplyEnabled?: boolean;
+}): Promise<{
+  status: ApplicationStatus | "Skipped";
+  submitted: boolean;
+  prepared: boolean;
+  failed: boolean;
+  skippedDuplicate?: boolean;
+  error?: string;
+}> {
+  const admin = getSupabaseAdminClient();
+  if (!admin) {
+    return { status: "Skipped", submitted: false, prepared: false, failed: false };
+  }
+
+  const { data: existing } = await admin
+    .from("applications")
+    .select("id, application_status, submission_method")
+    .eq("user_id", params.userId)
+    .eq("job_id", params.jobId)
+    .maybeSingle();
+
+  if (existing) {
+    if (["Applied", "Interview", "Offer Received"].includes(existing.application_status)) {
+      return {
+        status: existing.application_status as ApplicationStatus,
+        submitted: false,
+        prepared: false,
+        failed: false,
+        skippedDuplicate: true,
+      };
+    }
+  }
+
+  if (!params.autoPrepareEnabled && !existing) {
+    return { status: "Skipped", submitted: false, prepared: false, failed: false };
+  }
+
+  let appRecord: ApplicationRecord | null = null;
+  let preparedNow = false;
+  if (!existing) {
+    const prep = await prepareApplicationForJob({ userId: params.userId, jobId: params.jobId });
+    appRecord = prep.application;
+    preparedNow = prep.created;
+  } else {
+    const { data: fullExisting } = await admin
+      .from("applications")
+      .select("*, job:jobs(*)")
+      .eq("id", existing.id)
+      .single();
+    appRecord = fullExisting as ApplicationRecord;
+  }
+
+  if (!appRecord) {
+    return { status: "Skipped", submitted: false, prepared: false, failed: false };
+  }
+
+  // Only attempt autonomous submission when explicitly enabled & quota permits & official_api endpoint exists
+  const canAutoApply =
+    params.autoApplyEnabled &&
+    params.globallyAutoApplyEnabled !== false &&
+    appRecord.application_status === "Ready to Apply" &&
+    appRecord.submission_method === "official_api";
+
+  if (!canAutoApply) {
+    return {
+      status: appRecord.application_status,
+      submitted: false,
+      prepared: preparedNow,
+      failed: appRecord.application_status === "Application Failed",
+    };
+  }
+
+  const todayCount = await getTodayApplicationCount(params.userId);
+  if (todayCount >= params.dailyLimit) {
+    return {
+      status: appRecord.application_status,
+      submitted: false,
+      prepared: preparedNow,
+      failed: false,
+    };
+  }
+
+  const jobMeta = ((appRecord.job as JobRecord & { raw_metadata?: Record<string, unknown> })?.raw_metadata ||
+    {}) as Record<string, unknown>;
+  const officialEndpoint =
+    typeof jobMeta.official_apply_endpoint === "string" ? jobMeta.official_apply_endpoint : null;
+
+  if (!officialEndpoint) {
+    // External boards/redirects without official submission endpoint must stay honest
+    await admin
+      .from("applications")
+      .update({ application_status: "Manual Action Required" })
+      .eq("id", appRecord.id);
+
+    return {
+      status: "Manual Action Required",
+      submitted: false,
+      prepared: preparedNow,
+      failed: false,
+    };
+  }
+
+  try {
+    const res = await fetch(officialEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        applicationId: appRecord.id,
+        coverLetter: appRecord.cover_letter,
+        answers: appRecord.prepared_answers,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = `Official application API HTTP ${res.status}`;
+      await admin
+        .from("applications")
+        .update({
+          application_status: "Application Failed",
+          error_message: errText,
+          retry_count: (appRecord.retry_count || 0) + 1,
+        })
+        .eq("id", appRecord.id);
+
+      await admin.from("application_logs").insert({
+        application_id: appRecord.id,
+        user_id: params.userId,
+        event: "application.auto_submit_failed",
+        details: { status: res.status, error: errText },
+      });
+
+      return {
+        status: "Application Failed",
+        submitted: false,
+        prepared: preparedNow,
+        failed: true,
+        error: errText,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const conf = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    await admin
+      .from("applications")
+      .update({
+        application_status: "Applied",
+        submitted_at: nowIso,
+        submission_reference:
+          typeof conf.reference === "string" ? conf.reference : `API-${appRecord.id.slice(0, 8)}`,
+        confirmation_data: conf,
+        error_message: null,
+      })
+      .eq("id", appRecord.id);
+
+    await admin.from("application_logs").insert({
+      application_id: appRecord.id,
+      user_id: params.userId,
+      event: "application.auto_submitted",
+      details: { submittedAt: nowIso, endpoint: officialEndpoint },
+    });
+
+    return {
+      status: "Applied",
+      submitted: true,
+      prepared: preparedNow,
+      failed: false,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Official application API error";
+    await admin
+      .from("applications")
+      .update({
+        application_status: "Application Failed",
+        error_message: msg,
+        retry_count: (appRecord.retry_count || 0) + 1,
+      })
+      .eq("id", appRecord.id);
+
+    return {
+      status: "Application Failed",
+      submitted: false,
+      prepared: preparedNow,
+      failed: true,
+      error: msg,
+    };
+  }
+}

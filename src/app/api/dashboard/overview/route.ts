@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import {
   DEFAULT_SCHEDULER_CONFIG,
-  getNextScheduledExecution,
   loadSchedulerConfig,
 } from "@/lib/jobs/scheduler";
+import { computeNextRunAtUtc, normalizeScheduleTime, normalizeTimezone } from "@/lib/scheduler/runner";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ensureUserProfileExists } from "@/lib/supabase/profile";
@@ -32,6 +32,8 @@ export async function GET() {
     { data: telegram },
     { data: tasks },
     { data: usage },
+    userScheduleRes,
+    scheduledRunsRes,
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).single(),
     supabase.from("job_preferences").select("*").eq("user_id", user.id).single(),
@@ -41,7 +43,12 @@ export async function GET() {
     supabase.from("telegram_connections").select("*").eq("user_id", user.id).maybeSingle(),
     supabase.from("ai_tasks").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(15),
     supabase.from("ai_usage").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(100),
+    supabase.from("user_job_schedules").select("*").eq("user_id", user.id).maybeSingle(),
+    supabase.from("scheduled_job_runs").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(10),
   ]);
+
+  const userSchedule = userScheduleRes.error ? null : userScheduleRes.data;
+  const scheduledRuns = scheduledRunsRes.error ? [] : scheduledRunsRes.data || [];
 
   const allMatches = matches || [];
   const qualifyingMatches = allMatches.filter(
@@ -54,9 +61,33 @@ export async function GET() {
     ? await loadSchedulerConfig(admin)
     : { scheduler: DEFAULT_SCHEDULER_CONFIG, globalPaused: false, globalCfg: {} };
 
-  const schedulerTime = preferences?.search_schedule_time || sched.scheduler.time || "08:00";
-  const schedulerTz = preferences?.preferred_timezone || sched.scheduler.timezone || "Asia/Kolkata";
-  const nextScheduledRunAt = getNextScheduledExecution(schedulerTime, schedulerTz);
+  const schedulerTime = normalizeScheduleTime(
+    userSchedule?.scheduled_time || preferences?.search_schedule_time || sched.scheduler.time || "08:00"
+  );
+  const schedulerTz = normalizeTimezone(
+    userSchedule?.timezone || preferences?.preferred_timezone || sched.scheduler.timezone || "Asia/Kolkata"
+  );
+  const userAutomationEnabled = Boolean(
+    (userSchedule?.enabled ?? (preferences?.agent_active && preferences?.auto_search_enabled !== false)) &&
+      sched.scheduler.enabled &&
+      !sched.globalPaused &&
+      !profile?.automation_suspended
+  );
+  const nextScheduledRunAt = userAutomationEnabled
+    ? computeNextRunAtUtc(schedulerTime, schedulerTz)
+    : userSchedule?.next_run_at || preferences?.next_run_at || computeNextRunAtUtc(schedulerTime, schedulerTz);
+
+  const latestScheduledRun = scheduledRuns[0] || null;
+  let scheduleStatus: "Scheduled" | "Running" | "Completed" | "Failed" | "Paused" = "Scheduled";
+  if (!userAutomationEnabled) {
+    scheduleStatus = "Paused";
+  } else if (latestScheduledRun?.status === "running") {
+    scheduleStatus = "Running";
+  } else if (latestScheduledRun?.status === "failed") {
+    scheduleStatus = "Failed";
+  } else if (latestScheduledRun?.status === "completed") {
+    scheduleStatus = "Completed";
+  }
 
   const stats = {
     jobsDiscoveredToday: qualifyingMatches.filter((m) => m.created_at >= startIso).length,
@@ -97,10 +128,14 @@ export async function GET() {
     stats,
     chartSeries,
     schedulerInfo: {
-      enabled: sched.scheduler.enabled && !sched.globalPaused,
+      enabled: userAutomationEnabled,
       time: schedulerTime,
       timezone: schedulerTz,
       nextScheduledRunAt,
+      lastRunAt: userSchedule?.last_run_at || preferences?.last_run_at || null,
+      status: scheduleStatus,
     },
+    userSchedule,
+    scheduledRuns,
   });
 }

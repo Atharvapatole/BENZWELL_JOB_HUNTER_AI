@@ -72,6 +72,7 @@ cp .env.example .env.local
    4. `supabase/migrations/004_ai_model_discovery.sql` (dynamic AI model catalogue `ai_models`, task routing `ai_task_preferences`, and `FREE MODE` routing policy)
    5. `supabase/migrations/005_telegram_verification.sql` (Telegram account uniqueness indexes, single-use token invalidation columns, and atomic `verify_and_connect_telegram` RPC)
    6. `supabase/migrations/006_job_relevance_and_scheduler.sql` (7-factor match subscores & eligibility columns, `job_discovery_tasks` queue, `scheduler_runs`, `claim_next_discovery_task` RPC, and `Asia/Kolkata` 08:00 scheduler defaults)
+   7. `supabase/migrations/007_qstash_scheduler.sql` (Upstash QStash `user_job_schedules`, `scheduled_job_runs` with unique `(user_id, execution_date)` constraint, `scheduler_heartbeat`, `job_execution_logs`, and `claim_scheduled_job_run` RPC)
 5. **Superadmin Panel (`/admin`)**:
    - Opens directly at `/admin` without requiring user-account creation or login.
    - For production security, protect `/admin` at your network/deployment edge (for example, Vercel Deployment Protection or Cloudflare Access).
@@ -93,18 +94,21 @@ npm run dev
 
 ## 4. Deployment
 
-### Next.js App & Vercel Cron (Mandatory Daily Automation)
+### Next.js App & Upstash QStash Central Scheduler (Vercel Production)
 1. Push repository to GitHub (private) and import into Vercel.
 2. Set all required environment variables from `.env.example` in **Vercel Project Settings -> Environment Variables**, including:
    - `NEXT_PUBLIC_APP_URL` (e.g. `https://benzwelljobhunter.vercel.app`)
-   - `CRON_SECRET` (random 32+ char hex secret — Vercel Cron sends `Authorization: Bearer $CRON_SECRET` automatically)
+   - `QSTASH_TOKEN` (from [Upstash Console -> QStash](https://console.upstash.com/qstash))
+   - `QSTASH_CURRENT_SIGNING_KEY` and `QSTASH_NEXT_SIGNING_KEY`
+   - `CRON_SECRET` (random 32+ char hex secret — also secures Vercel fallback crons & `/api/scheduler/register`)
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`
-3. **`vercel.json` Cron Schedule & Plan Compatibility:**
-   - Primary daily search & Telegram report: **`/api/cron/daily-job-search` at `30 2 * * *`** (`08:00 AM Asia/Kolkata / IST`, `02:30 UTC`).
-   - Missed-run catch-up & failed-retry sweep: **`/api/cron/retry-and-catchup` at `0 8 * * *`** (`01:30 PM Asia/Kolkata / IST`, `08:00 UTC`).
-   - **Vercel Hobby vs Pro Note:** Vercel Hobby supports up to **2 Cron Jobs** running at most **once per day** (with up to ±59m invocation window and up to 60s function `maxDuration`). Both crons in `vercel.json` stay within Hobby limits. For strict exact-minute precision and high-volume parallel queue workers (>20 users/run), upgrade to Vercel Pro or deploy the companion **Cloudflare Worker** below.
-   - Confirm active crons after deploying under **Vercel Dashboard -> Settings -> Cron Jobs** and monitor live runs under **Superadmin (`/admin`) -> Automation & Discovery**.
-4. In Superadmin -> **Telegram Config**, click **Save Configuration** and **Register Webhook**.
+3. **Register the Central Upstash QStash Schedule (Once):**
+   - Open **Superadmin (`/admin`) -> Automation & Discovery -> Upstash QStash Central Scheduler** and click **Register / Sync Central QStash Schedule**.
+   - Or trigger `POST https://your-app.vercel.app/api/scheduler/register` with header `Authorization: Bearer <CRON_SECRET>`.
+   - This idempotently creates ONE QStash recurring schedule (`scheduleId: "benzwell-central-daily-trigger"`, cron `"* * * * *"`) calling `/api/scheduler/trigger`. Every minute, `/api/scheduler/trigger` verifies the `Upstash-Signature` header via `@upstash/qstash` `Receiver`, evaluates every user's configured time + IANA timezone (default `08:00 Asia/Kolkata`), prevents duplicate local-date executions via `uq_scheduled_job_runs_user_date`, recovers missed runs, and publishes per-user background jobs to `/api/scheduler/execute`.
+4. **Vercel Cron Fallback (`vercel.json`):**
+   - Fallback crons remain configured at `/api/cron/daily-job-search` (`30 2 * * *`) and `/api/cron/retry-and-catchup` (`0 8 * * *`), compatible with both Vercel Hobby (2 daily crons) and Pro plans.
+5. In Superadmin -> **Telegram Config**, click **Save Configuration** and **Register Webhook**.
 
 ### Cloudflare Worker (Optional External Scheduler & Durable Queue)
 If you host on Vercel Hobby and want sub-minute precision or high-concurrency background queue processing:

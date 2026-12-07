@@ -101,7 +101,31 @@ export interface DashboardOverviewData {
     time: string;
     timezone: string;
     nextScheduledRunAt: string;
+    lastRunAt?: string | null;
+    status?: "Scheduled" | "Running" | "Completed" | "Failed" | "Paused";
   };
+  userSchedule?: {
+    enabled: boolean;
+    scheduled_time: string;
+    timezone: string;
+    next_run_at: string | null;
+    last_run_at: string | null;
+  } | null;
+  scheduledRuns?: Array<{
+    id: string;
+    execution_date: string;
+    status: "pending" | "running" | "completed" | "failed";
+    trigger_source: string;
+    started_at: string | null;
+    completed_at: string | null;
+    jobs_discovered: number;
+    relevant_jobs: number;
+    applications_submitted: number;
+    telegram_report_sent: boolean;
+    error_message: string | null;
+    retry_count: number;
+    created_at: string;
+  }>;
 }
 
 export function OverviewPanel({
@@ -156,21 +180,35 @@ export function OverviewPanel({
                 Last Run: {formatRelativeDate(preferences?.last_run_at)}
               </Badge>
               {data.schedulerInfo && (
-                <Badge variant={data.schedulerInfo.enabled ? "emerald" : "amber"}>
-                  <Clock className="h-3 w-3" />
-                  Next Auto-Search:{" "}
-                  {data.schedulerInfo.enabled
-                    ? `${data.schedulerInfo.time} ${data.schedulerInfo.timezone} (${new Date(
-                        data.schedulerInfo.nextScheduledRunAt
-                      ).toLocaleString("en-IN", {
-                        timeZone: data.schedulerInfo.timezone,
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })})`
-                    : "Paused"}
-                </Badge>
+                <>
+                  <Badge
+                    variant={
+                      data.schedulerInfo.status === "Completed" || data.schedulerInfo.status === "Scheduled"
+                        ? "emerald"
+                        : data.schedulerInfo.status === "Failed"
+                          ? "rose"
+                          : "amber"
+                    }
+                  >
+                    <Clock className="h-3 w-3" />
+                    Daily Schedule: {data.schedulerInfo.status || (data.schedulerInfo.enabled ? "Scheduled" : "Paused")}
+                  </Badge>
+                  <Badge variant={data.schedulerInfo.enabled ? "blue" : "slate"}>
+                    <Clock className="h-3 w-3" />
+                    Next Auto-Search:{" "}
+                    {data.schedulerInfo.enabled
+                      ? `${data.schedulerInfo.time} ${data.schedulerInfo.timezone} (${new Date(
+                          data.schedulerInfo.nextScheduledRunAt
+                        ).toLocaleString("en-IN", {
+                          timeZone: data.schedulerInfo.timezone,
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })})`
+                      : "Paused"}
+                  </Badge>
+                </>
               )}
             </div>
           </div>

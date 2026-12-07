@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { computeNextRunAtUtc, syncUserJobSchedule } from "@/lib/scheduler/runner";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { writeAuditLog } from "@/lib/supabase/admin";
+import { getSupabaseAdminClient, writeAuditLog } from "@/lib/supabase/admin";
 import { ensureUserProfileExists } from "@/lib/supabase/profile";
 
 const onboardingSchema = z.object({
@@ -39,8 +40,8 @@ const onboardingSchema = z.object({
   auto_prepare_enabled: z.boolean().default(true),
   auto_apply_enabled: z.boolean().default(false),
   agent_active: z.boolean().default(true),
-  preferred_timezone: z.string().default("UTC"),
-  search_schedule_time: z.string().default("07:00"),
+  preferred_timezone: z.string().default("Asia/Kolkata"),
+  search_schedule_time: z.string().default("08:00"),
   complete_onboarding: z.boolean().optional().default(true),
 });
 
@@ -101,6 +102,10 @@ export async function POST(request: Request) {
   }
 
   const { complete_onboarding, ...prefsData } = parsed.data;
+  const computedNextRun =
+    prefsData.agent_active && prefsData.auto_search_enabled
+      ? computeNextRunAtUtc(prefsData.search_schedule_time, prefsData.preferred_timezone)
+      : null;
 
   const { data: savedPrefs, error: prefErr } = await supabase
     .from("job_preferences")
@@ -108,7 +113,7 @@ export async function POST(request: Request) {
       {
         user_id: user.id,
         ...prefsData,
-        next_run_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        next_run_at: computedNextRun,
       },
       { onConflict: "user_id" }
     )
@@ -118,6 +123,9 @@ export async function POST(request: Request) {
   if (prefErr) {
     return NextResponse.json({ error: prefErr.message }, { status: 400 });
   }
+
+  const dbForSync = getSupabaseAdminClient() ?? supabase;
+  await syncUserJobSchedule(dbForSync, user.id, prefsData).catch(() => undefined);
 
   if (complete_onboarding) {
     await supabase

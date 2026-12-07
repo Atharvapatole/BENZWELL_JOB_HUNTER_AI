@@ -140,6 +140,9 @@ export function DashboardClient() {
       {activeTab === "automation" && (
         <AutomationSettingsPanel
           preferences={data.preferences}
+          schedulerInfo={data.schedulerInfo}
+          scheduledRuns={data.scheduledRuns || []}
+          stats={data.stats}
           onSave={handleSavePreferences}
         />
       )}

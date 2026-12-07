@@ -153,11 +153,30 @@ export function ResumeStudioPanel({
   );
 }
 
+const COMMON_TIMEZONES = [
+  "Asia/Kolkata",
+  "UTC",
+  "America/New_York",
+  "America/Los_Angeles",
+  "America/Chicago",
+  "Europe/London",
+  "Europe/Berlin",
+  "Asia/Singapore",
+  "Asia/Dubai",
+  "Australia/Sydney",
+];
+
 export function AutomationSettingsPanel({
   preferences,
+  schedulerInfo,
+  scheduledRuns = [],
+  stats,
   onSave,
 }: {
   preferences: DashboardOverviewData["preferences"];
+  schedulerInfo?: DashboardOverviewData["schedulerInfo"];
+  scheduledRuns?: NonNullable<DashboardOverviewData["scheduledRuns"]>;
+  stats?: DashboardOverviewData["stats"];
   onSave: (patch: Record<string, unknown>) => Promise<void>;
 }) {
   const [agentActive, setAgentActive] = useState(preferences?.agent_active ?? false);
@@ -166,12 +185,19 @@ export function AutomationSettingsPanel({
   const [autoApply, setAutoApply] = useState(preferences?.auto_apply_enabled ?? false);
   const [dailyLimit, setDailyLimit] = useState(preferences?.daily_application_limit ?? 10);
   const [minScore, setMinScore] = useState(preferences?.min_match_score ?? 65);
-  const [scheduleTime, setScheduleTime] = useState(preferences?.search_schedule_time ?? "08:00");
-  const [timezone, setTimezone] = useState(preferences?.preferred_timezone ?? "Asia/Kolkata");
+  const [scheduleTime, setScheduleTime] = useState(
+    schedulerInfo?.time || preferences?.search_schedule_time || "08:00"
+  );
+  const [timezone, setTimezone] = useState(
+    schedulerInfo?.timezone || preferences?.preferred_timezone || "Asia/Kolkata"
+  );
   const [titlesText, setTitlesText] = useState((preferences?.job_titles || []).join(", "));
   const [skillsText, setSkillsText] = useState((preferences?.skills || []).join(", "));
   const [excludedText, setExcludedText] = useState((preferences?.excluded_companies || []).join(", "));
   const [saving, setSaving] = useState(false);
+
+  const scheduleStatus = schedulerInfo?.status || (agentActive && autoSearch ? "Scheduled" : "Paused");
+  const lastCompletedRun = scheduledRuns.find((r) => r.status === "completed") || null;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -196,85 +222,219 @@ export function AutomationSettingsPanel({
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Automation & Search Preferences</CardTitle>
-        <CardDescription>
-          Control autonomous daily searches, match thresholds, application limits, and submission consent.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="space-y-3">
-            {[
-              ["AI Job Hunter Active", "Master switch for daily scheduled discovery and reporting", agentActive, setAgentActive],
-              ["Automatic Discovery", "Search authorized job APIs and dream company boards", autoSearch, setAutoSearch],
-              ["Automatic Document Preparation", "Generate tailored PDF resumes and cover letters", autoPrepare, setAutoPrepare],
-              ["Automatic Application Submission", "Submit eligible applications without manual review when supported", autoApply, setAutoApply],
-            ].map(([label, desc, val, setter]) => (
-              <div
-                key={String(label)}
-                className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
-              >
-                <div>
-                  <p className="text-sm font-semibold">{String(label)}</p>
-                  <p className="text-xs text-slate-500">{String(desc)}</p>
+    <div className="space-y-6">
+      {/* Live Daily Automation Telemetry Card */}
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <div>
+            <CardTitle>Daily Scheduled Automation Status</CardTitle>
+            <CardDescription>
+              Powered by Upstash QStash central scheduling—runs daily at your chosen time even when logged out.
+            </CardDescription>
+          </div>
+          <Badge
+            variant={
+              scheduleStatus === "Completed" || scheduleStatus === "Scheduled"
+                ? "emerald"
+                : scheduleStatus === "Failed"
+                  ? "rose"
+                  : "amber"
+            }
+          >
+            {scheduleStatus}
+          </Badge>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-slate-500">Automation State</p>
+              <p className="font-bold text-sm mt-1">
+                {schedulerInfo?.enabled ? "ON (Daily)" : "OFF / Paused"}
+              </p>
+              <p className="text-slate-500 mt-0.5">
+                {scheduleTime} ({timezone})
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-slate-500">Next Scheduled Execution</p>
+              <p className="font-bold text-sm mt-1">
+                {schedulerInfo?.enabled && schedulerInfo?.nextScheduledRunAt
+                  ? new Date(schedulerInfo.nextScheduledRunAt).toLocaleString("en-IN", {
+                      timeZone: timezone || "Asia/Kolkata",
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "Paused"}
+              </p>
+              <p className="text-slate-500 mt-0.5">
+                {schedulerInfo?.nextScheduledRunAt
+                  ? formatRelativeDate(schedulerInfo.nextScheduledRunAt)
+                  : "Enable agent to schedule"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-slate-500">Last Successful Run</p>
+              <p className="font-bold text-sm mt-1">
+                {lastCompletedRun?.completed_at
+                  ? formatRelativeDate(lastCompletedRun.completed_at)
+                  : schedulerInfo?.lastRunAt
+                    ? formatRelativeDate(schedulerInfo.lastRunAt)
+                    : "Not run yet"}
+              </p>
+              <p className="text-slate-500 mt-0.5">
+                Status: {scheduledRuns[0]?.status || scheduleStatus}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3">
+              <p className="text-slate-500">Today&apos;s Results</p>
+              <p className="font-bold text-sm mt-1">
+                {stats?.jobsDiscoveredToday ?? 0} jobs • {stats?.applicationsToday ?? 0} applied
+              </p>
+              <p className="text-slate-500 mt-0.5">From verified DB records</p>
+            </div>
+          </div>
+
+          {scheduledRuns.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                  <tr>
+                    <th className="p-2.5">Date</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5">Discovered / Relevant</th>
+                    <th className="p-2.5">Submitted</th>
+                    <th className="p-2.5">Telegram</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {scheduledRuns.slice(0, 5).map((run) => (
+                    <tr key={run.id}>
+                      <td className="p-2.5 font-mono">{run.execution_date}</td>
+                      <td className="p-2.5">
+                        <Badge
+                          variant={
+                            run.status === "completed"
+                              ? "emerald"
+                              : run.status === "failed"
+                                ? "rose"
+                                : "amber"
+                          }
+                        >
+                          {run.status}
+                        </Badge>
+                      </td>
+                      <td className="p-2.5">
+                        {run.jobs_discovered} found / <strong>{run.relevant_jobs}</strong> qualifying
+                      </td>
+                      <td className="p-2.5">{run.applications_submitted}</td>
+                      <td className="p-2.5">
+                        {run.telegram_report_sent ? "Delivered" : "Pending/Skipped"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Automation & Search Preferences</CardTitle>
+          <CardDescription>
+            Configure your exact local daily search time, timezone, match thresholds, application limits, and consent.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSave} className="space-y-4">
+            <div className="space-y-3">
+              {[
+                ["AI Job Hunter Active", "Master switch for daily scheduled discovery and reporting", agentActive, setAgentActive],
+                ["Automatic Discovery", "Search authorized job APIs and dream company boards daily", autoSearch, setAutoSearch],
+                ["Automatic Document Preparation", "Generate tailored PDF resumes and cover letters", autoPrepare, setAutoPrepare],
+                ["Automatic Application Submission", "Submit eligible applications automatically where supported & permitted", autoApply, setAutoApply],
+              ].map(([label, desc, val, setter]) => (
+                <div
+                  key={String(label)}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 p-3.5"
+                >
+                  <div>
+                    <p className="text-sm font-semibold">{String(label)}</p>
+                    <p className="text-xs text-slate-500">{String(desc)}</p>
+                  </div>
+                  <Switch
+                    checked={Boolean(val)}
+                    onCheckedChange={setter as (v: boolean) => void}
+                  />
                 </div>
-                <Switch
-                  checked={Boolean(val)}
-                  onCheckedChange={setter as (v: boolean) => void}
+              ))}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Daily App Limit</label>
+                <Select value={String(dailyLimit)} onChange={(e) => setDailyLimit(Number(e.target.value))}>
+                  <option value="5">5 / day</option>
+                  <option value="10">10 / day</option>
+                  <option value="20">20 / day</option>
+                  <option value="25">25 / day</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Min Match Score (%)</label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={minScore}
+                  onChange={(e) => setMinScore(Number(e.target.value))}
                 />
               </div>
-            ))}
-          </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Daily Search Time</label>
+                <Input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">IANA Timezone</label>
+                <Select
+                  value={COMMON_TIMEZONES.includes(timezone) ? timezone : "__custom"}
+                  onChange={(e) => {
+                    if (e.target.value !== "__custom") setTimezone(e.target.value);
+                  }}
+                >
+                  {COMMON_TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                  {!COMMON_TIMEZONES.includes(timezone) && (
+                    <option value="__custom">{timezone}</option>
+                  )}
+                </Select>
+              </div>
+            </div>
 
-          <div className="grid gap-4 sm:grid-cols-4">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Daily App Limit</label>
-              <Select value={String(dailyLimit)} onChange={(e) => setDailyLimit(Number(e.target.value))}>
-                <option value="5">5 / day</option>
-                <option value="10">10 / day</option>
-                <option value="20">20 / day</option>
-                <option value="25">25 / day</option>
-              </Select>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">Target Job Titles (comma separated)</label>
+              <Input value={titlesText} onChange={(e) => setTitlesText(e.target.value)} />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Min Match Score (%)</label>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                value={minScore}
-                onChange={(e) => setMinScore(Number(e.target.value))}
-              />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">Target Skills (comma separated)</label>
+              <Textarea value={skillsText} onChange={(e) => setSkillsText(e.target.value)} />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Search Schedule</label>
-              <Input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} />
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium">Excluded Companies (comma separated)</label>
+              <Input value={excludedText} onChange={(e) => setExcludedText(e.target.value)} />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">Timezone</label>
-              <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} />
-            </div>
-          </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium">Target Job Titles (comma separated)</label>
-            <Input value={titlesText} onChange={(e) => setTitlesText(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium">Target Skills (comma separated)</label>
-            <Textarea value={skillsText} onChange={(e) => setSkillsText(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium">Excluded Companies (comma separated)</label>
-            <Input value={excludedText} onChange={(e) => setExcludedText(e.target.value)} />
-          </div>
-
-          <Button type="submit" loading={saving}>Save Automation Settings</Button>
-        </form>
-      </CardContent>
-    </Card>
+            <Button type="submit" loading={saving}>Save Automation Settings</Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 

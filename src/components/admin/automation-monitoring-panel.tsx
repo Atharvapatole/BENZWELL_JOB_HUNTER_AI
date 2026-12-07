@@ -10,6 +10,8 @@ import {
   RotateCcw,
   Send,
   Sliders,
+  X,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -89,12 +91,100 @@ interface AutomationMonitoringData {
   usersList: Array<{ id: string; full_name: string; email: string }>;
 }
 
+interface SchedulerHealthData {
+  systemHealth: {
+    supabaseConnected: boolean;
+    supabaseError: string | null;
+    qstash: {
+      envConfigured: boolean;
+      hasToken: boolean;
+      hasSigningKeys: boolean;
+      qstashConnected: boolean;
+      scheduleRegistered: boolean;
+      scheduleId: string | null;
+      destinationUrl: string | null;
+      cron: string;
+      isPaused: boolean;
+      nextScheduleTime: string | null;
+      lastScheduleTime: string | null;
+      lastRegisteredAt: string | null;
+      qstashError: string | null;
+    };
+    lastHeartbeat: {
+      last_triggered_at: string;
+      status: string;
+      processed_users: number;
+      queued_users: number;
+      recovered_users: number;
+      error_message: string | null;
+    } | null;
+    recentFailures: Array<{
+      id: string;
+      user_id: string;
+      execution_date: string;
+      error_message: string | null;
+    }>;
+  };
+  executionStats: {
+    totalToday: number;
+    completed: number;
+    failed: number;
+    pending: number;
+    running: number;
+    totalJobsDiscoveredToday: number;
+    totalAppsSubmittedToday: number;
+  };
+  userSchedules: Array<{
+    id: string;
+    user_id: string;
+    user_name: string;
+    user_email: string;
+    enabled: boolean;
+    scheduled_time: string;
+    timezone: string;
+    last_run_at: string | null;
+    next_run_at: string | null;
+    automation_suspended: boolean;
+    latest_run_id: string | null;
+    latest_status: string;
+    latest_execution_date: string | null;
+    latest_error: string | null;
+  }>;
+  runs: Array<{
+    id: string;
+    user_id: string;
+    user_name: string;
+    user_email: string;
+    execution_date: string;
+    status: string;
+    trigger_source: string;
+    jobs_discovered: number;
+    relevant_jobs: number;
+    applications_submitted: number;
+    telegram_report_sent: boolean;
+    error_message: string | null;
+    retry_count: number;
+    started_at: string | null;
+    completed_at: string | null;
+  }>;
+  logs: Array<{
+    id: string;
+    execution_id: string;
+    user_id: string;
+    event_type: string;
+    message: string;
+    created_at: string;
+  }>;
+}
+
 export function AutomationMonitoringPanel({
   onReloadOverview,
 }: {
   onReloadOverview: () => void;
 }) {
   const [data, setData] = useState<AutomationMonitoringData | null>(null);
+  const [qstashHealth, setQstashHealth] = useState<SchedulerHealthData | null>(null);
+  const [inspectedUserId, setInspectedUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [filterUserId, setFilterUserId] = useState("");
@@ -115,33 +205,41 @@ export function AutomationMonitoringPanel({
 
   const fetchSnapshot = useCallback(async (uid: string) => {
     const qs = uid ? `?userId=${encodeURIComponent(uid)}` : "";
-    const res = await fetch(`/api/admin/automation${qs}`, { cache: "no-store" });
-    if (!res.ok) return null;
-    return (await res.json()) as AutomationMonitoringData;
+    const [autoRes, healthRes] = await Promise.all([
+      fetch(`/api/admin/automation${qs}`, { cache: "no-store" }),
+      fetch(`/api/scheduler/health${qs}`, { cache: "no-store" }),
+    ]);
+    const autoData = autoRes.ok ? ((await autoRes.json()) as AutomationMonitoringData) : null;
+    const healthData = healthRes.ok ? ((await healthRes.json()) as SchedulerHealthData) : null;
+    return { autoData, healthData };
   }, []);
 
   const refresh = useCallback(async () => {
-    const snap = await fetchSnapshot(filterUserId);
-    if (snap) {
-      setData(snap);
-      setSchedTime(snap.scheduler.time || "08:00");
-      setSchedTz(snap.scheduler.timezone || "Asia/Kolkata");
-      setCatchupEnabled(snap.scheduler.catchup_enabled);
-      setWeights(snap.matchingWeights);
+    const { autoData, healthData } = await fetchSnapshot(filterUserId);
+    if (autoData) {
+      setData(autoData);
+      setSchedTime(autoData.scheduler.time || "08:00");
+      setSchedTz(autoData.scheduler.timezone || "Asia/Kolkata");
+      setCatchupEnabled(autoData.scheduler.catchup_enabled);
+      setWeights(autoData.matchingWeights);
     }
+    if (healthData) setQstashHealth(healthData);
     setLoading(false);
   }, [fetchSnapshot, filterUserId]);
 
   useEffect(() => {
     let active = true;
     fetchSnapshot(filterUserId)
-      .then((snap) => {
-        if (!active || !snap) return;
-        setData(snap);
-        setSchedTime(snap.scheduler.time || "08:00");
-        setSchedTz(snap.scheduler.timezone || "Asia/Kolkata");
-        setCatchupEnabled(snap.scheduler.catchup_enabled);
-        setWeights(snap.matchingWeights);
+      .then(({ autoData, healthData }) => {
+        if (!active) return;
+        if (autoData) {
+          setData(autoData);
+          setSchedTime(autoData.scheduler.time || "08:00");
+          setSchedTz(autoData.scheduler.timezone || "Asia/Kolkata");
+          setCatchupEnabled(autoData.scheduler.catchup_enabled);
+          setWeights(autoData.matchingWeights);
+        }
+        if (healthData) setQstashHealth(healthData);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -150,6 +248,30 @@ export function AutomationMonitoringPanel({
       active = false;
     };
   }, [fetchSnapshot, filterUserId]);
+
+  async function qstashRegisterAction(action: "register" | "pause" | "resume") {
+    setBusyAction(`qstash_${action}`);
+    try {
+      const res = await fetch("/api/scheduler/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        toast.error(json.error || `QStash ${action} failed`);
+        return;
+      }
+      toast.success(
+        action === "register"
+          ? `Central QStash schedule registered (${json.scheduleId} • ${json.cron})`
+          : `Central QStash schedule ${action}d.`
+      );
+      await refresh();
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   async function runAction(action: string, extra?: Record<string, unknown>) {
     setBusyAction(action);
@@ -168,6 +290,14 @@ export function AutomationMonitoringPanel({
         toast.success(
           `Daily run processed ${json.processResult?.processedCount ?? 0} task(s), sent ${json.processResult?.reportsSent ?? 0} report(s).`
         );
+      } else if (action === "run_qstash_sweep") {
+        toast.success(
+          `QStash sweep queued ${json.sweep?.queuedUsers ?? 0} due execution(s) (skipped ${json.sweep?.skippedDuplicateOrDone ?? 0} already done).`
+        );
+      } else if (action === "retry_scheduled_run") {
+        toast.success("Scheduled execution retried cleanly.");
+      } else if (action === "toggle_user_schedule") {
+        toast.success(`User automation ${json.enabled ? "resumed" : "paused"}.`);
       } else if (action === "run_catchup") {
         toast.success(json.catchup?.reason || "Catch-up check complete.");
       } else if (action === "retry_failed_tasks") {
@@ -247,6 +377,292 @@ export function AutomationMonitoringPanel({
           </div>
         </CardHeader>
       </Card>
+
+      {/* Upstash QStash Central Scheduler & Per-User Execution Monitoring */}
+      {qstashHealth && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            {/* QStash System Health */}
+            <Card className="border-emerald-500/20">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <div>
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Zap className="h-4 w-4 text-emerald-500" />
+                    Upstash QStash Central Scheduler
+                  </CardTitle>
+                  <CardDescription>
+                    Every-minute central trigger evaluating per-user local times & timezones.
+                  </CardDescription>
+                </div>
+                <Badge
+                  variant={
+                    qstashHealth.systemHealth.qstash.qstashConnected &&
+                    qstashHealth.systemHealth.qstash.scheduleRegistered &&
+                    !qstashHealth.systemHealth.qstash.isPaused
+                      ? "emerald"
+                      : qstashHealth.systemHealth.qstash.envConfigured
+                        ? "amber"
+                        : "rose"
+                  }
+                >
+                  {qstashHealth.systemHealth.qstash.scheduleRegistered
+                    ? qstashHealth.systemHealth.qstash.isPaused
+                      ? "QStash Paused"
+                      : "QStash Active"
+                    : qstashHealth.systemHealth.qstash.envConfigured
+                      ? "Schedule Not Registered"
+                      : "Keys Missing"}
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+                  <p>
+                    QStash API:{" "}
+                    <strong>
+                      {qstashHealth.systemHealth.qstash.qstashConnected
+                        ? "Connected"
+                        : qstashHealth.systemHealth.qstash.hasToken
+                          ? "Token Set (Error/Unreachable)"
+                          : "Missing QSTASH_TOKEN"}
+                    </strong>{" "}
+                    • Signing Keys:{" "}
+                    <strong>
+                      {qstashHealth.systemHealth.qstash.hasSigningKeys ? "Configured" : "Missing"}
+                    </strong>
+                  </p>
+                  <p>
+                    Supabase DB:{" "}
+                    <strong>
+                      {qstashHealth.systemHealth.supabaseConnected ? "Connected" : "Error"}
+                    </strong>
+                    {" • "}Schedule ID:{" "}
+                    <span className="font-mono">
+                      {qstashHealth.systemHealth.qstash.scheduleId || "Not registered"}
+                    </span>{" "}
+                    ({qstashHealth.systemHealth.qstash.cron})
+                  </p>
+                  <p>
+                    Last Heartbeat:{" "}
+                    <strong>
+                      {formatRelativeDate(qstashHealth.systemHealth.lastHeartbeat?.last_triggered_at)}
+                    </strong>{" "}
+                    {qstashHealth.systemHealth.lastHeartbeat
+                      ? `(${qstashHealth.systemHealth.lastHeartbeat.status} • queued ${qstashHealth.systemHealth.lastHeartbeat.queued_users})`
+                      : ""}
+                  </p>
+                  <p>
+                    Last QStash Trigger:{" "}
+                    <strong>{formatRelativeDate(qstashHealth.systemHealth.qstash.lastScheduleTime)}</strong>
+                    {" • "}Next Trigger:{" "}
+                    <strong>{formatRelativeDate(qstashHealth.systemHealth.qstash.nextScheduleTime)}</strong>
+                  </p>
+                  {qstashHealth.systemHealth.qstash.qstashError && (
+                    <p className="text-rose-500">QStash Error: {qstashHealth.systemHealth.qstash.qstashError}</p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => qstashRegisterAction("register")}
+                    loading={busyAction === "qstash_register"}
+                  >
+                    <Zap className="h-3.5 w-3.5" /> Register / Sync Central QStash Schedule
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => runAction("run_qstash_sweep")}
+                    loading={busyAction === "run_qstash_sweep"}
+                  >
+                    <Play className="h-3.5 w-3.5" /> Run Scheduler Sweep
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={qstashHealth.systemHealth.qstash.isPaused ? "outline" : "danger"}
+                    onClick={() =>
+                      qstashRegisterAction(qstashHealth.systemHealth.qstash.isPaused ? "resume" : "pause")
+                    }
+                    loading={busyAction === "qstash_pause" || busyAction === "qstash_resume"}
+                  >
+                    {qstashHealth.systemHealth.qstash.isPaused ? "Resume QStash" : "Pause QStash"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* QStash Execution Statistics */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">QStash Execution Statistics (Today)</CardTitle>
+                <CardDescription>
+                  Verified user runs triggered by QStash across all configured timezones.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                {[
+                  ["Executions Today", qstashHealth.executionStats.totalToday],
+                  ["Completed", qstashHealth.executionStats.completed],
+                  ["Failed", qstashHealth.executionStats.failed],
+                  ["Pending", qstashHealth.executionStats.pending],
+                  ["Running", qstashHealth.executionStats.running],
+                  ["Jobs Discovered", qstashHealth.executionStats.totalJobsDiscoveredToday],
+                  ["Apps Submitted", qstashHealth.executionStats.totalAppsSubmittedToday],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5">
+                    <p className="text-slate-500">{label}</p>
+                    <p className="text-lg font-bold mt-0.5">{val}</p>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* User Execution Management Table */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">User Execution Management ({qstashHealth.userSchedules.length})</CardTitle>
+              <CardDescription>
+                Inspect individual user schedules, timezones, and daily execution results.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {qstashHealth.userSchedules.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">
+                  No user schedules registered yet. Users appear after completing onboarding or saving Automation Settings.
+                </p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <tr>
+                      <th className="p-2.5">User</th>
+                      <th className="p-2.5">Schedule / Timezone</th>
+                      <th className="p-2.5">Last / Next Execution</th>
+                      <th className="p-2.5">Latest Status</th>
+                      <th className="p-2.5 text-right">Admin Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {qstashHealth.userSchedules.map((us) => (
+                      <tr key={us.id}>
+                        <td className="p-2.5">
+                          <p className="font-semibold">{us.user_name}</p>
+                          <p className="text-slate-500">{us.user_email}</p>
+                        </td>
+                        <td className="p-2.5 font-mono">
+                          {us.scheduled_time} • {us.timezone}
+                        </td>
+                        <td className="p-2.5">
+                          <p>Last: {formatRelativeDate(us.last_run_at)}</p>
+                          <p className="text-slate-500">Next: {formatRelativeDate(us.next_run_at)}</p>
+                        </td>
+                        <td className="p-2.5">
+                          <Badge
+                            variant={
+                              !us.enabled
+                                ? "slate"
+                                : us.latest_status === "completed"
+                                  ? "emerald"
+                                  : us.latest_status === "failed"
+                                    ? "rose"
+                                    : "amber"
+                            }
+                          >
+                            {us.enabled ? us.latest_status : "paused"}
+                          </Badge>
+                          {us.latest_error && (
+                            <p className="text-[11px] text-rose-500 max-w-xs truncate mt-0.5">
+                              {us.latest_error}
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-2.5 text-right space-x-1.5 whitespace-nowrap">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              runAction("toggle_user_schedule", {
+                                userId: us.user_id,
+                                enabled: !us.enabled,
+                              })
+                            }
+                          >
+                            {us.enabled ? "Pause" : "Resume"}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => runAction("run_qstash_sweep", { userId: us.user_id })}
+                          >
+                            Run Now
+                          </Button>
+                          {us.latest_status === "failed" && us.latest_run_id && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() =>
+                                runAction("retry_scheduled_run", { executionId: us.latest_run_id })
+                              }
+                            >
+                              Retry
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setInspectedUserId(us.user_id)}
+                          >
+                            Logs
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* User Execution Log Inspector Modal */}
+      {inspectedUserId && qstashHealth && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <Card className="w-full max-w-2xl max-h-[85vh] overflow-y-auto">
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-base">Scheduled Execution Logs</CardTitle>
+                <CardDescription>Step-by-step telemetry from job_execution_logs</CardDescription>
+              </div>
+              <button type="button" onClick={() => setInspectedUserId(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </CardHeader>
+            <CardContent className="space-y-2 text-xs">
+              {qstashHealth.logs.filter((l) => l.user_id === inspectedUserId).length === 0 ? (
+                <p className="text-slate-500">No execution logs recorded for this user yet.</p>
+              ) : (
+                qstashHealth.logs
+                  .filter((l) => l.user_id === inspectedUserId)
+                  .map((l) => (
+                    <div
+                      key={l.id}
+                      className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 space-y-0.5"
+                    >
+                      <div className="flex justify-between">
+                        <span className="font-mono font-semibold text-emerald-500">
+                          {l.event_type}
+                        </span>
+                        <span className="text-slate-500">{formatRelativeDate(l.created_at)}</span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300">{l.message}</p>
+                    </div>
+                  ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* Top 3 Monitoring Cards */}
       <div className="grid gap-6 lg:grid-cols-3">

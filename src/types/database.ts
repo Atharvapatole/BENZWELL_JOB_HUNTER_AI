@@ -355,3 +355,63 @@ export interface SchedulerRunRecord {
   completed_at: string | null;
   created_at: string;
 }
+
+export interface UserJobScheduleRecord {
+  id: string;
+  user_id: string;
+  enabled: boolean;
+  scheduled_time: string;
+  timezone: string;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type ScheduledRunStatus = "pending" | "running" | "completed" | "failed";
+
+export interface ScheduledJobRunRecord {
+  id: string;
+  user_id: string;
+  execution_date: string;
+  status: ScheduledRunStatus;
+  trigger_source: string;
+  idempotency_key: string;
+  qstash_message_id: string | null;
+  locked_by: string | null;
+  locked_until: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  jobs_discovered: number;
+  relevant_jobs: number;
+  applications_submitted: number;
+  applications_prepared: number;
+  applications_failed: number;
+  telegram_report_sent: boolean;
+  error_message: string | null;
+  retry_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SchedulerHeartbeatRecord {
+  id: string;
+  last_triggered_at: string;
+  status: "ok" | "partial" | "error" | "paused";
+  processed_users: number;
+  queued_users: number;
+  recovered_users: number;
+  source: string;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface JobExecutionLogRecord {
+  id: string;
+  execution_id: string;
+  user_id: string;
+  event_type: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
