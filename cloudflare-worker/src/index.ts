@@ -24,17 +24,17 @@ interface Env {
 }
 
 interface TaskMessage {
-  mode: "discover" | "report" | "all";
+  endpoint: "/api/cron/daily-job-search" | "/api/cron/retry-and-catchup";
   triggeredAt: string;
 }
 
 const worker = {
   async scheduled(event: CfScheduledEvent, env: Env): Promise<void> {
-    const hour = new Date(event.scheduledTime).getUTCHours();
-    const mode: TaskMessage["mode"] = hour < 14 ? "discover" : "report";
+    const endpoint =
+      event.cron === "0 8 * * *" ? "/api/cron/retry-and-catchup" : "/api/cron/daily-job-search";
 
     await env.JOB_QUEUE.send({
-      mode,
+      endpoint,
       triggeredAt: new Date(event.scheduledTime).toISOString(),
     });
   },
@@ -42,7 +42,7 @@ const worker = {
   async queue(batch: CfMessageBatch<TaskMessage>, env: Env): Promise<void> {
     for (const msg of batch.messages) {
       try {
-        const target = `${env.APP_BASE_URL.replace(/\/$/, "")}/api/cron/daily`;
+        const target = `${env.APP_BASE_URL.replace(/\/$/, "")}${msg.body.endpoint}`;
         const res = await fetch(target, {
           method: "POST",
           headers: {
@@ -50,7 +50,7 @@ const worker = {
             "x-cron-secret": env.WORKER_SHARED_SECRET,
           },
           body: JSON.stringify({
-            mode: msg.body.mode,
+            triggerSource: "cloudflare_worker",
             triggeredAt: msg.body.triggeredAt,
           }),
         });

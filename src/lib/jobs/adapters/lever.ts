@@ -1,7 +1,8 @@
 import { stripHtml } from "@/lib/utils";
+import { containsTermBoundary } from "../extractor";
 import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
 
-const DEFAULT_LEVER_BOARDS = ["netflix", "palantir", "spotify"];
+const DEFAULT_LEVER_BOARDS = ["netflix", "palantir", "spotify", "plaid"];
 
 interface LeverPosting {
   id: string;
@@ -21,6 +22,11 @@ export const leverAdapter: JobSourceAdapter = {
   displayName: "Lever Employer Career Boards",
 
   async search(query: DiscoverySearchQuery): Promise<AdapterResult> {
+    const kws = query.keywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2);
+    if (kws.length === 0) {
+      return { source: "lever", jobs: [] };
+    }
+
     const slugs = new Set<string>();
     for (const c of query.dreamCompanies) {
       const slug = c.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -32,9 +38,8 @@ export const leverAdapter: JobSourceAdapter = {
     }
 
     const jobs: DiscoveredJobInput[] = [];
-    const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
 
-    for (const slug of Array.from(slugs).slice(0, 5)) {
+    for (const slug of Array.from(slugs).slice(0, 6)) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -47,12 +52,14 @@ export const leverAdapter: JobSourceAdapter = {
         if (!Array.isArray(postings)) continue;
 
         const matched = postings.filter((p) => {
-          if (kws.length === 0) return true;
-          const hay = `${p.text} ${p.categories?.team || ""} ${p.categories?.location || ""}`.toLowerCase();
-          return kws.some((kw) => hay.includes(kw));
+          const loc = p.categories?.location || "";
+          if (query.remoteOnly && !loc.toLowerCase().includes("remote")) return false;
+          const descPreview = stripHtml(p.descriptionPlain || "").slice(0, 1400);
+          const hay = `${p.text} ${p.categories?.team || ""} ${loc} ${descPreview}`.toLowerCase();
+          return kws.some((kw) => containsTermBoundary(hay, kw));
         });
 
-        for (const p of (matched.length > 0 ? matched : postings).slice(0, 8)) {
+        for (const p of matched.slice(0, 8)) {
           const loc = p.categories?.location || "Unspecified";
           jobs.push({
             source: "lever",

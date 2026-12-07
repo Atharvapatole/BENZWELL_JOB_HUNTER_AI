@@ -1,4 +1,5 @@
 import { stripHtml } from "@/lib/utils";
+import { containsTermBoundary } from "../extractor";
 import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
 
 const KNOWN_GREENHOUSE_SLUGS: Record<string, string> = {
@@ -15,6 +16,11 @@ const KNOWN_GREENHOUSE_SLUGS: Record<string, string> = {
   dropbox: "dropbox",
   gitlab: "gitlab",
   vercel: "vercel",
+  twilio: "twilio",
+  reddit: "reddit",
+  pinterest: "pinterest",
+  scaleai: "scaleai",
+  canva: "canva",
 };
 
 const DEFAULT_GREENHOUSE_BOARDS = ["stripe", "cloudflare", "databricks", "figma", "gitlab"];
@@ -33,6 +39,11 @@ export const greenhouseAdapter: JobSourceAdapter = {
   displayName: "Greenhouse Employer Career Boards",
 
   async search(query: DiscoverySearchQuery): Promise<AdapterResult> {
+    const kws = query.keywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2);
+    if (kws.length === 0) {
+      return { source: "greenhouse", jobs: [] };
+    }
+
     const slugs = new Set<string>();
     for (const c of query.dreamCompanies) {
       const normalized = c.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -45,9 +56,8 @@ export const greenhouseAdapter: JobSourceAdapter = {
     }
 
     const jobs: DiscoveredJobInput[] = [];
-    const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
 
-    for (const slug of Array.from(slugs).slice(0, 6)) {
+    for (const slug of Array.from(slugs).slice(0, 7)) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -57,13 +67,16 @@ export const greenhouseAdapter: JobSourceAdapter = {
         );
         if (!res.ok) continue;
         const json = (await res.json()) as { jobs?: GreenhouseJob[] };
+
         const matched = (json.jobs || []).filter((j) => {
-          if (kws.length === 0) return true;
-          const hay = `${j.title} ${j.location?.name || ""}`.toLowerCase();
-          return kws.some((kw) => hay.includes(kw));
+          const loc = j.location?.name || "";
+          if (query.remoteOnly && !loc.toLowerCase().includes("remote")) return false;
+          const descPreview = stripHtml(j.content || "").slice(0, 1400);
+          const hay = `${j.title} ${loc} ${descPreview}`.toLowerCase();
+          return kws.some((kw) => containsTermBoundary(hay, kw));
         });
 
-        for (const j of (matched.length > 0 ? matched : json.jobs || []).slice(0, 8)) {
+        for (const j of matched.slice(0, 8)) {
           const loc = j.location?.name || "Unspecified";
           jobs.push({
             source: "greenhouse",

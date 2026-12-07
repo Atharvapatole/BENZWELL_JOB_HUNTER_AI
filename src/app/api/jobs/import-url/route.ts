@@ -102,9 +102,29 @@ export async function POST(request: Request) {
     preferences: (prefs || {}) as Partial<JobPreferences>,
   });
 
-  await admin
+  const { error: matchUpsertErr } = await admin
     .from("job_matches")
     .upsert({ user_id: user.id, job_id: job.id, ...match }, { onConflict: "user_id,job_id" });
+
+  if (matchUpsertErr && matchUpsertErr.message.includes("column")) {
+    await admin.from("job_matches").upsert(
+      {
+        user_id: user.id,
+        job_id: job.id,
+        match_score: match.match_score,
+        skills_score: match.skills_score,
+        experience_score: match.experience_score,
+        education_score: match.education_score,
+        location_score: match.location_score,
+        salary_score: match.salary_score,
+        is_dream_company: match.is_dream_company,
+        matched_skills: match.matched_skills,
+        missing_skills: match.missing_skills,
+        match_explanation: match.match_explanation,
+      },
+      { onConflict: "user_id,job_id" }
+    );
+  }
 
   return NextResponse.json({ success: true, job, match });
 }

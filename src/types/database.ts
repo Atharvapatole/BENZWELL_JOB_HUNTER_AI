@@ -117,6 +117,7 @@ export interface JobRecord {
   source: string;
   source_job_id: string;
   normalized_url: string;
+  fingerprint?: string | null;
   title: string;
   company: string;
   company_website: string | null;
@@ -141,18 +142,35 @@ export interface JobRecord {
   status: JobStatus;
 }
 
+export type MatchTier = "excellent" | "good" | "possible" | "low" | "ineligible";
+
+export interface MatchExplanationDetails {
+  reasons: string[];
+  missing_qualifications: string[];
+  skill_gaps: string[];
+  matched_title: boolean;
+  location_compatible: boolean;
+  experience_compatible: boolean;
+}
+
 export interface JobMatchRecord {
   id: string;
   user_id: string;
   job_id: string;
   match_score: number;
   skills_score: number;
+  title_score?: number;
   experience_score: number;
+  description_score?: number;
   education_score: number;
   location_score: number;
   salary_score: number;
+  match_tier?: MatchTier;
+  eligible?: boolean;
+  rejection_reason?: string | null;
   is_dream_company: boolean;
   match_explanation: string;
+  explanation_details?: MatchExplanationDetails;
   matched_skills: string[];
   missing_skills: string[];
   created_at: string;
@@ -271,5 +289,69 @@ export interface JobSourceConfigRecord {
   max_jobs_per_run: number;
   config: Record<string, unknown>;
   last_sync_at: string | null;
+  last_success_at?: string | null;
+  last_job_count?: number;
+  total_jobs_fetched?: number;
+  consecutive_failures?: number;
+  rate_limited_until?: string | null;
+  health_status?: "healthy" | "degraded" | "down" | "rate_limited";
   last_error: string | null;
+}
+
+export type DiscoveryTaskStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "retry_scheduled"
+  | "needs_setup";
+
+export interface JobDiscoveryTaskRecord {
+  id: string;
+  user_id: string;
+  scheduler_run_id: string | null;
+  trigger_source: string;
+  schedule_date: string;
+  idempotency_key: string;
+  status: DiscoveryTaskStatus;
+  progress_step: string;
+  progress_message: string;
+  progress_percent: number;
+  retry_count: number;
+  max_retries: number;
+  next_retry_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  discovered_count: number;
+  relevant_count: number;
+  excellent_count: number;
+  good_count: number;
+  dream_count: number;
+  source_summary: Record<string, unknown>;
+  report_sent: boolean;
+  report_error: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SchedulerRunRecord {
+  id: string;
+  schedule_date: string;
+  run_key: string;
+  trigger_source: string;
+  timezone: string;
+  status: "running" | "completed" | "partial" | "failed" | "skipped";
+  eligible_users_count: number;
+  tasks_created_count: number;
+  tasks_completed_count: number;
+  tasks_failed_count: number;
+  reports_sent_count: number;
+  reports_failed_count: number;
+  is_catchup: boolean;
+  error_message: string | null;
+  details: Record<string, unknown>;
+  started_at: string;
+  completed_at: string | null;
+  created_at: string;
 }

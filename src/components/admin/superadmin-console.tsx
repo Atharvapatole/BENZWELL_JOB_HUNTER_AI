@@ -22,6 +22,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge, Input, Switch } from "@/components/ui/primitives";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
+import { AutomationMonitoringPanel } from "@/components/admin/automation-monitoring-panel";
 import { formatRelativeDate } from "@/lib/utils";
 import type { JobSourceConfigRecord, ProviderHealthRecord } from "@/types/database";
 
@@ -100,7 +101,7 @@ const TEST_TARGETS = [
 ];
 
 export function SuperadminConsole() {
-  const [tab, setTab] = useState<"overview" | "ai" | "telegram" | "sources" | "users" | "logs" | "tests">("overview");
+  const [tab, setTab] = useState<"overview" | "automation" | "ai" | "telegram" | "sources" | "users" | "logs" | "tests">("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -248,6 +249,7 @@ export function SuperadminConsole() {
 
   const tabs = [
     { id: "overview", label: "Overview", icon: Activity },
+    { id: "automation", label: "Automation & Discovery", icon: Play },
     { id: "ai", label: "AI Providers", icon: Bot },
     { id: "telegram", label: "Telegram Config", icon: Send },
     { id: "sources", label: "Job Sources & Limits", icon: Settings2 },
@@ -316,6 +318,11 @@ export function SuperadminConsole() {
               </Card>
             ))}
           </div>
+        )}
+
+        {/* AUTOMATION & JOB DISCOVERY MONITORING */}
+        {tab === "automation" && (
+          <AutomationMonitoringPanel onReloadOverview={loadData} />
         )}
 
         {/* AI PROVIDERS & DYNAMIC MODEL DISCOVERY */}

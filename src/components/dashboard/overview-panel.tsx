@@ -96,6 +96,12 @@ export interface DashboardOverviewData {
     manualRequiredCount: number;
   };
   chartSeries: Array<{ day: string; discovered: number; applied: number }>;
+  schedulerInfo?: {
+    enabled: boolean;
+    time: string;
+    timezone: string;
+    nextScheduledRunAt: string;
+  };
 }
 
 export function OverviewPanel({
@@ -149,6 +155,23 @@ export function OverviewPanel({
                 <Clock className="h-3 w-3" />
                 Last Run: {formatRelativeDate(preferences?.last_run_at)}
               </Badge>
+              {data.schedulerInfo && (
+                <Badge variant={data.schedulerInfo.enabled ? "emerald" : "amber"}>
+                  <Clock className="h-3 w-3" />
+                  Next Auto-Search:{" "}
+                  {data.schedulerInfo.enabled
+                    ? `${data.schedulerInfo.time} ${data.schedulerInfo.timezone} (${new Date(
+                        data.schedulerInfo.nextScheduledRunAt
+                      ).toLocaleString("en-IN", {
+                        timeZone: data.schedulerInfo.timezone,
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })})`
+                    : "Paused"}
+                </Badge>
+              )}
             </div>
           </div>
 

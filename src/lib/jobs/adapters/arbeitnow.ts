@@ -1,4 +1,5 @@
 import { stripHtml } from "@/lib/utils";
+import { containsTermBoundary } from "../extractor";
 import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
 
 interface ArbeitnowJob {
@@ -30,17 +31,18 @@ export const arbeitnowAdapter: JobSourceAdapter = {
         return { source: "arbeitnow", jobs: [], error: `Arbeitnow HTTP ${res.status}` };
       }
       const json = (await res.json()) as { data?: ArbeitnowJob[] };
-      const keywordsLower = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
+      const keywordsLower = query.keywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2);
+      if (keywordsLower.length === 0) {
+        return { source: "arbeitnow", jobs: [] };
+      }
 
       const filtered = (json.data || []).filter((j) => {
         if (query.remoteOnly && !j.remote) return false;
-        if (keywordsLower.length === 0) return true;
-        const hay = `${j.title} ${j.company_name} ${(j.tags || []).join(" ")}`.toLowerCase();
-        return keywordsLower.some((kw) => hay.includes(kw));
+        const hay = `${j.title} ${j.company_name} ${(j.tags || []).join(" ")} ${stripHtml(j.description || "").slice(0, 1200)}`.toLowerCase();
+        return keywordsLower.some((kw) => containsTermBoundary(hay, kw));
       });
 
-      const list = (filtered.length > 0 ? filtered : json.data || []).slice(0, query.limit);
-      const jobs: DiscoveredJobInput[] = list.map((j) => ({
+      const jobs: DiscoveredJobInput[] = filtered.slice(0, query.limit).map((j) => ({
         source: "arbeitnow",
         source_job_id: j.slug,
         title: j.title,

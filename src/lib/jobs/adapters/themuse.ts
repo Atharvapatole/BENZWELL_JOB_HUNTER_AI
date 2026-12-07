@@ -1,4 +1,5 @@
 import { stripHtml } from "@/lib/utils";
+import { containsTermBoundary } from "../extractor";
 import type { AdapterResult, DiscoveredJobInput, DiscoverySearchQuery, JobSourceAdapter } from "./types";
 
 interface MuseJob {
@@ -18,56 +19,66 @@ export const theMuseAdapter: JobSourceAdapter = {
   displayName: "The Muse Public Jobs API",
 
   async search(query: DiscoverySearchQuery): Promise<AdapterResult> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    try {
-      const res = await fetch("https://www.themuse.com/api/public/jobs?page=1", {
-        signal: controller.signal,
-        headers: { "User-Agent": "BENZWELL-AI-JobHunter/1.0" },
-      });
-      if (!res.ok) {
-        return { source: "themuse", jobs: [], error: `The Muse HTTP ${res.status}` };
-      }
-      const json = (await res.json()) as { results?: MuseJob[] };
-      const kws = query.keywords.map((k) => k.toLowerCase()).filter(Boolean);
-      const filtered = (json.results || []).filter((j) => {
-        if (!j.refs?.landing_page) return false;
-        if (kws.length === 0) return true;
-        const hay = `${j.name} ${j.company?.name || ""} ${(j.categories || []).map((c) => c.name).join(" ")}`.toLowerCase();
-        return kws.some((kw) => hay.includes(kw));
-      });
-      const list = (filtered.length > 0 ? filtered : json.results || []).slice(0, query.limit);
+    const kws = query.keywords.map((k) => k.trim().toLowerCase()).filter((k) => k.length >= 2);
+    if (kws.length === 0) {
+      return { source: "themuse", jobs: [] };
+    }
 
-      const jobs: DiscoveredJobInput[] = list
-        .filter((j) => j.refs?.landing_page)
-        .map((j) => {
+    const jobs: DiscoveredJobInput[] = [];
+    const seenIds = new Set<number>();
+    let lastErr: string | undefined;
+
+    for (const page of [1, 2]) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(`https://www.themuse.com/api/public/jobs?page=${page}`, {
+          signal: controller.signal,
+          headers: { "User-Agent": "BENZWELL-AI-JobHunter/1.0" },
+        });
+        if (!res.ok) {
+          lastErr = `The Muse HTTP ${res.status}`;
+          continue;
+        }
+        const json = (await res.json()) as { results?: MuseJob[] };
+        for (const j of json.results || []) {
+          if (!j.refs?.landing_page || seenIds.has(j.id)) continue;
+          const descClean = stripHtml(j.contents || "").slice(0, 6000);
+          const hay = `${j.name} ${j.company?.name || ""} ${(j.categories || []).map((c) => c.name).join(" ")} ${descClean.slice(0, 1200)}`.toLowerCase();
+          if (!kws.some((kw) => containsTermBoundary(hay, kw))) continue;
+
+          seenIds.add(j.id);
           const loc = j.locations?.map((l) => l.name).join(", ") || "Flexible";
-          return {
+          const isRemote = loc.toLowerCase().includes("remote") || loc.toLowerCase().includes("flexible");
+          if (query.remoteOnly && !isRemote) continue;
+
+          jobs.push({
             source: "themuse",
             source_job_id: String(j.id),
             title: j.name,
             company: j.company?.name || "Unknown Company",
-            description: stripHtml(j.contents || "").slice(0, 6000),
+            description: descClean,
             requirements: (j.categories || []).map((c) => c.name),
             location: loc,
-            is_remote: loc.toLowerCase().includes("remote") || loc.toLowerCase().includes("flexible"),
+            is_remote: isRemote,
             job_type: "Full-time",
             experience: j.levels?.map((l) => l.name).join(", ") || null,
-            application_url: j.refs!.landing_page!,
+            application_url: j.refs.landing_page,
             application_method: "external_redirect",
             posted_at: j.publication_date ? new Date(j.publication_date).toISOString() : null,
-          };
-        });
-
-      return { source: "themuse", jobs };
-    } catch (err) {
-      return {
-        source: "themuse",
-        jobs: [],
-        error: err instanceof Error ? err.message : "The Muse fetch failed",
-      };
-    } finally {
-      clearTimeout(timer);
+          });
+        }
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : "The Muse fetch failed";
+      } finally {
+        clearTimeout(timer);
+      }
     }
+
+    return {
+      source: "themuse",
+      jobs: jobs.slice(0, query.limit),
+      error: jobs.length === 0 ? lastErr : undefined,
+    };
   },
 };

@@ -460,9 +460,18 @@ export async function invalidatePreviousTelegramTokens(
   }
 }
 
+export interface DailyReportContext {
+  discoveredCount?: number;
+  relevantCount?: number;
+  sourceErrors?: Record<string, string>;
+  failedCompletely?: boolean;
+  failureReason?: string;
+}
+
 export async function buildDailyReportForUser(
   userId: string,
-  adminOverride?: SupabaseClient
+  adminOverride?: SupabaseClient,
+  context?: DailyReportContext
 ): Promise<string> {
   const admin = adminOverride ?? getSupabaseAdminClient();
   if (!admin) return "BENZWELL AI Daily Report unavailable (database unconfigured).";
@@ -470,6 +479,12 @@ export async function buildDailyReportForUser(
   const todayStart = new Date();
   todayStart.setUTCHours(0, 0, 0, 0);
   const startIso = todayStart.toISOString();
+  const displayDate = new Date().toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
 
   const [
     { data: profile },
@@ -481,11 +496,11 @@ export async function buildDailyReportForUser(
     admin.from("job_preferences").select("agent_active").eq("user_id", userId).single(),
     admin
       .from("job_matches")
-      .select("match_score, is_dream_company, created_at, job:jobs(title, company)")
+      .select("match_score, eligible, is_dream_company, created_at, job:jobs(title, company, location, application_url)")
       .eq("user_id", userId)
       .gte("created_at", startIso)
       .order("match_score", { ascending: false })
-      .limit(10),
+      .limit(50),
     admin
       .from("applications")
       .select("application_status, updated_at, job:jobs(title, company)")
@@ -493,16 +508,45 @@ export async function buildDailyReportForUser(
       .gte("updated_at", startIso),
   ]);
 
-  const applied = (apps || []).filter((a) => a.application_status === "Applied");
-  const prepared = (apps || []).filter(
-    (a) => a.application_status === "Prepared" || a.application_status === "Awaiting Approval"
+  if (context?.failedCompletely) {
+    return [
+      `<b>BENZWELL AI — DAILY JOB REPORT</b>`,
+      `Date: ${displayDate} (Asia/Kolkata)`,
+      `Hello ${escapeHtml(profile?.full_name || "there")},`,
+      ``,
+      `⚠️ <b>Daily Job Discovery Failed</b>`,
+      `Reason: ${escapeHtml(context.failureReason || "Temporary job source or system error.")}`,
+      ``,
+      `Our scheduler has logged this failure and queued an automatic retry with exponential backoff. Your existing saved matches remain safe in your dashboard.`,
+    ].join("\n");
+  }
+
+  const allMatches = matches || [];
+  const relevantMatches = allMatches.filter(
+    (m) => (m as { eligible?: boolean }).eligible !== false && m.match_score >= 50
   );
-  const manual = (apps || []).filter((a) => a.application_status === "Manual Action Required");
-  const dreamHits = (matches || []).filter((m) => m.is_dream_company);
+  const excellentMatches = relevantMatches.filter((m) => m.match_score >= 80);
+  const goodMatches = relevantMatches.filter((m) => m.match_score >= 65 && m.match_score < 80);
+  const dreamHits = relevantMatches.filter((m) => m.is_dream_company);
+  const otherCompanyHits = relevantMatches.filter((m) => !m.is_dream_company);
+
+  const applied = (apps || []).filter((a) => a.application_status === "Applied");
+  const pending = (apps || []).filter((a) =>
+    ["Prepared", "Preparing", "Awaiting Approval", "Ready to Apply"].includes(
+      a.application_status
+    )
+  );
+  const failed = (apps || []).filter((a) =>
+    ["Application Failed", "Manual Action Required"].includes(a.application_status)
+  );
+
+  const discoveredTotal = context?.discoveredCount ?? allMatches.length;
+  const relevantTotal = context?.relevantCount ?? relevantMatches.length;
 
   const lines: string[] = [
-    `<b>BENZWELL AI — Daily Job Report</b>`,
-    `Hello ${escapeHtml(profile?.full_name || "there")}! Here is today's activity:`,
+    `<b>BENZWELL AI — DAILY JOB REPORT</b>`,
+    `Date: ${displayDate} (Asia/Kolkata)`,
+    `Hello ${escapeHtml(profile?.full_name || "there")}! Here is your real daily activity:`,
     ``,
     `• <b>Agent Status:</b> ${
       profile?.automation_suspended || profile?.account_status === "suspended"
@@ -511,83 +555,139 @@ export async function buildDailyReportForUser(
           ? "Active"
           : "Paused"
     }`,
-    `• <b>Jobs Discovered Today:</b> ${(matches || []).length}`,
-    `• <b>Dream Company Matches:</b> ${dreamHits.length}`,
-    `• <b>Submitted Applications:</b> ${applied.length}`,
-    `• <b>Prepared / Awaiting Approval:</b> ${prepared.length}`,
-    `• <b>Manual Action Required:</b> ${manual.length}`,
+    `• <b>Jobs Discovered Today:</b> ${discoveredTotal}`,
+    `• <b>Relevant Jobs Found (50%+):</b> ${relevantTotal}`,
+    `• <b>Excellent Matches (80–100):</b> ${excellentMatches.length}`,
+    `• <b>Good Matches (65–79):</b> ${goodMatches.length}`,
+    `• <b>Dream Company Opportunities:</b> ${dreamHits.length}`,
+    `• <b>Other Company Opportunities:</b> ${otherCompanyHits.length}`,
+    `• <b>Applications Submitted:</b> ${applied.length}`,
+    `• <b>Applications Pending:</b> ${pending.length}`,
+    `• <b>Application Failures / Manual:</b> ${failed.length}`,
   ];
 
+  if (relevantMatches.length > 0) {
+    lines.push("", "<b>Top Matching Opportunities Today:</b>");
+    for (const m of relevantMatches.slice(0, 5)) {
+      const job =
+        (m.job as unknown as {
+          title?: string;
+          company?: string;
+          location?: string;
+          application_url?: string;
+        } | null) || {};
+      const star = m.is_dream_company ? " ⭐ Dream" : "";
+      const locText = job.location ? ` (${escapeHtml(job.location)})` : "";
+      lines.push(
+        `  🎯 <b>${escapeHtml(job.title || "Role")}</b> — ${escapeHtml(job.company || "Company")}${star} • <b>${m.match_score}/100</b>${locText}`
+      );
+      if (job.application_url) {
+        lines.push(`     Apply: ${escapeHtml(job.application_url)}`);
+      }
+    }
+  }
+
   if (applied.length > 0) {
-    lines.push("", "<b>Applied Jobs Today:</b>");
+    lines.push("", "<b>Applications Submitted Today:</b>");
     for (const a of applied.slice(0, 5)) {
       const job = (a.job as unknown as { title?: string; company?: string } | null) || {};
       lines.push(`  ✅ ${escapeHtml(job.title || "Role")} — ${escapeHtml(job.company || "Company")}`);
     }
   }
 
-  if ((matches || []).length > 0) {
-    lines.push("", "<b>Top Matches Today:</b>");
-    for (const m of (matches || []).slice(0, 5)) {
-      const job = (m.job as unknown as { title?: string; company?: string } | null) || {};
-      lines.push(
-        `  🎯 ${escapeHtml(job.title || "Role")} at ${escapeHtml(job.company || "Company")} (${m.match_score}%)`
-      );
+  // Important truthful recommendations
+  const recommendations: string[] = [];
+  if (relevantMatches.length === 0) {
+    recommendations.push(
+      "No new 50%+ matching openings appeared today; consider broadening preferred locations or reviewing target skills."
+    );
+  } else if (excellentMatches.length > 0) {
+    recommendations.push(
+      `Review ${excellentMatches.length} Excellent Match role(s) in your dashboard to prepare/submit tailored applications.`
+    );
+  }
+  if (failed.length > 0) {
+    recommendations.push(
+      `${failed.length} application(s) require manual review or attention in My Applications.`
+    );
+  }
+  const sourceErrEntries = Object.entries(context?.sourceErrors || {});
+  if (sourceErrEntries.length > 0) {
+    recommendations.push(
+      `Partial source issue: ${sourceErrEntries
+        .map(([src, err]) => `${src} (${err})`)
+        .slice(0, 3)
+        .join("; ")}. Other sources continued normally.`
+    );
+  }
+
+  if (recommendations.length > 0) {
+    lines.push("", "<b>Important Recommendations:</b>");
+    for (const r of recommendations) {
+      lines.push(`  • ${escapeHtml(r)}`);
     }
   }
 
-  lines.push("", `<i>Reply /jobs or /applications anytime for live updates.</i>`);
+  lines.push("", `<i>Reply /jobs, /applications, or /status anytime for live database updates.</i>`);
   return lines.join("\n");
+}
+
+async function persistTelegramReportRecord(
+  admin: SupabaseClient,
+  record: {
+    user_id: string;
+    report_type: string;
+    report_content: string;
+    delivery_status: "pending" | "sent" | "failed" | "unavailable";
+    telegram_message_id: string | null;
+    error_message: string | null;
+    sent_at: string | null;
+    report_date: string;
+  }
+): Promise<void> {
+  const { error } = await admin.from("telegram_reports").insert(record);
+  if (error) {
+    // Graceful fallback if migration 006 hasn't added telegram_message_id or 'unavailable'
+    const fallbackStatus =
+      record.delivery_status === "unavailable" ? "pending" : record.delivery_status;
+    await admin.from("telegram_reports").insert({
+      user_id: record.user_id,
+      report_date: record.report_date,
+      report_type: record.report_type,
+      report_content: record.report_content,
+      delivery_status: fallbackStatus,
+      error_message: record.error_message,
+      sent_at: record.sent_at,
+    });
+  }
 }
 
 export async function sendDailyReportToUser(
   userId: string,
-  reportType: "daily" | "test" | "instant" = "daily",
+  reportType: "daily" | "test" | "instant" | "error" = "daily",
   options?: {
     admin?: SupabaseClient;
     botTokenOverride?: string;
     fetchImpl?: typeof fetch;
     force?: boolean;
+    context?: DailyReportContext;
   }
 ): Promise<{
   ok: boolean;
   error?: string;
   reportContent?: string;
   skippedDuplicate?: boolean;
+  deliveryUnavailable?: boolean;
 }> {
   const admin = options?.admin ?? getSupabaseAdminClient();
   if (!admin) return { ok: false, error: "Supabase admin client unavailable" };
 
-  const cfg = await getTelegramConfig(admin);
-  const botToken = options?.botTokenOverride || cfg.botToken;
-  if (!botToken || (!options?.botTokenOverride && !cfg.enabled)) {
-    return { ok: false, error: "Telegram bot is not configured or disabled." };
-  }
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
 
-  const [{ data: profile }, { data: conn }] = await Promise.all([
-    admin.from("profiles").select("account_status").eq("id", userId).maybeSingle(),
-    admin
-      .from("telegram_connections")
-      .select("telegram_chat_id, connected, is_active")
-      .eq("user_id", userId)
-      .maybeSingle(),
-  ]);
-
-  if (profile && profile.account_status !== "active") {
-    return { ok: false, error: "User account is not active." };
-  }
-
-  const isConnectionActive = Boolean(
-    conn && conn.connected && conn.is_active !== false && conn.telegram_chat_id
-  );
-  if (!isConnectionActive || !conn?.telegram_chat_id) {
-    return { ok: false, error: "User has no active verified Telegram connection." };
-  }
-
-  // Prevent duplicate daily reports for the same UTC day
+  // Prevent duplicate daily reports for the same UTC day (even on task retries)
   if (reportType === "daily" && !options?.force) {
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
     const { data: existingToday } = await admin
       .from("telegram_reports")
       .select("id, report_content")
@@ -606,24 +706,87 @@ export async function sendDailyReportToUser(
     }
   }
 
-  const content = await buildDailyReportForUser(userId, admin);
+  const [{ data: profile }, { data: conn }, cfg] = await Promise.all([
+    admin.from("profiles").select("account_status").eq("id", userId).maybeSingle(),
+    admin
+      .from("telegram_connections")
+      .select("telegram_chat_id, connected, is_active")
+      .eq("user_id", userId)
+      .maybeSingle(),
+    getTelegramConfig(admin),
+  ]);
+
+  if (profile && profile.account_status !== "active") {
+    return { ok: false, error: "User account is not active." };
+  }
+
+  const content = await buildDailyReportForUser(userId, admin, options?.context);
+  const botToken = options?.botTokenOverride || cfg.botToken;
+  const isConnectionActive = Boolean(
+    conn && conn.connected && conn.is_active !== false && conn.telegram_chat_id
+  );
+
+  // Always save report in dashboard even if Telegram is unavailable/disconnected
+  if (!botToken || (!options?.botTokenOverride && !cfg.enabled)) {
+    const errMsg = "Telegram bot is not configured or disabled.";
+    if (reportType === "daily") {
+      await persistTelegramReportRecord(admin, {
+        user_id: userId,
+        report_date: todayKey,
+        report_type: reportType,
+        report_content: content,
+        delivery_status: "unavailable",
+        telegram_message_id: null,
+        error_message: errMsg,
+        sent_at: null,
+      });
+    }
+    return { ok: false, error: errMsg, reportContent: content, deliveryUnavailable: true };
+  }
+
+  if (!isConnectionActive || !conn?.telegram_chat_id) {
+    const errMsg = "User has no active verified Telegram connection.";
+    if (reportType === "daily") {
+      await persistTelegramReportRecord(admin, {
+        user_id: userId,
+        report_date: todayKey,
+        report_type: reportType,
+        report_content: content,
+        delivery_status: "unavailable",
+        telegram_message_id: null,
+        error_message: errMsg,
+        sent_at: null,
+      });
+    }
+    return { ok: false, error: errMsg, reportContent: content, deliveryUnavailable: true };
+  }
+
   const sent = await sendTelegramMessageWithRetry(botToken, conn.telegram_chat_id, content, "HTML", {
     fetchImpl: options?.fetchImpl,
   });
 
-  await admin.from("telegram_reports").insert({
+  const nowIso = new Date().toISOString();
+  await persistTelegramReportRecord(admin, {
     user_id: userId,
+    report_date: todayKey,
     report_type: reportType,
     report_content: content,
     delivery_status: sent.ok ? "sent" : "failed",
     telegram_message_id: sent.result?.message_id ? String(sent.result.message_id) : null,
     error_message: sent.ok ? null : sent.description || "Delivery failed",
+    sent_at: sent.ok ? nowIso : null,
   });
 
   if (!sent.ok) {
+    const blocked =
+      sent.error_code === 403 ||
+      (sent.description || "").toLowerCase().includes("blocked");
     await admin
       .from("telegram_connections")
-      .update({ last_error: sent.description || "Delivery failed" })
+      .update({
+        last_error: sent.description || "Delivery failed",
+        ...(blocked ? { is_active: false, connected: false } : {}),
+      })
       .eq("user_id", userId);
   } else {
     await admin

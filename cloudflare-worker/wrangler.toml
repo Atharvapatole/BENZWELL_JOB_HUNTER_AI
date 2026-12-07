@@ -3,8 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2025-11-01"
 
 [triggers]
-# 07:00 UTC daily discovery & matching; 20:00 UTC daily Telegram job report
-crons = ["0 7 * * *", "0 20 * * *"]
+# 02:30 UTC (08:00 AM Asia/Kolkata) daily job search & Telegram report
+# 08:00 UTC (01:30 PM Asia/Kolkata) catch-up & failed retry sweep
+crons = ["30 2 * * *", "0 8 * * *"]
 
 [[queues.producers]]
 binding = "JOB_QUEUE"
@@ -17,5 +18,5 @@ max_retries = 3
 dead_letter_queue = "benzwell-job-tasks-dlq"
 
 [vars]
-# Set APP_BASE_URL and WORKER_SHARED_SECRET via `wrangler secret put`
-APP_BASE_URL = "https://your-benzwell-app.vercel.app"
+# Set APP_BASE_URL (e.g. https://benzwelljobhunter.vercel.app) and WORKER_SHARED_SECRET via `wrangler secret put`
+APP_BASE_URL = "https://benzwelljobhunter.vercel.app"

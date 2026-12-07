@@ -162,17 +162,27 @@ export async function POST(request: Request) {
     }
 
     if (target === "scheduled_worker") {
-      const { data: recentTasks } = await admin
-        .from("ai_tasks")
-        .select("id, status, task_type, created_at")
-        .order("created_at", { ascending: false })
-        .limit(3);
+      const [{ data: recentTasks }, { data: recentRuns }] = await Promise.all([
+        admin
+          .from("job_discovery_tasks")
+          .select("id, status, trigger_source, created_at")
+          .order("created_at", { ascending: false })
+          .limit(3),
+        admin
+          .from("scheduler_runs")
+          .select("id, status, schedule_date")
+          .order("created_at", { ascending: false })
+          .limit(3),
+      ]);
+      const hasCronSecret = Boolean(process.env.CRON_SECRET || process.env.WORKER_SHARED_SECRET);
       return NextResponse.json({
         target,
-        ok: true,
+        ok: hasCronSecret,
         latencyMs: Date.now() - start,
-        details: `Cron endpoint /api/cron/daily ready. Recent tasks: ${(recentTasks || []).length}.`,
-        error: null,
+        details: hasCronSecret
+          ? `Cron endpoints (/api/cron/daily-job-search, /api/cron/retry-and-catchup) secured. Runs: ${(recentRuns || []).length}, Discovery tasks: ${(recentTasks || []).length}.`
+          : "CRON_SECRET or WORKER_SHARED_SECRET is not set in environment variables.",
+        error: hasCronSecret ? null : "Missing CRON_SECRET / WORKER_SHARED_SECRET",
         testedAt: new Date().toISOString(),
       });
     }

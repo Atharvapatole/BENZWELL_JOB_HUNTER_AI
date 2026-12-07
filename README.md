@@ -71,6 +71,7 @@ cp .env.example .env.local
    3. `supabase/migrations/003_security_policies.sql` (`is_superadmin()`, role-escalation guard trigger, and all table RLS policies)
    4. `supabase/migrations/004_ai_model_discovery.sql` (dynamic AI model catalogue `ai_models`, task routing `ai_task_preferences`, and `FREE MODE` routing policy)
    5. `supabase/migrations/005_telegram_verification.sql` (Telegram account uniqueness indexes, single-use token invalidation columns, and atomic `verify_and_connect_telegram` RPC)
+   6. `supabase/migrations/006_job_relevance_and_scheduler.sql` (7-factor match subscores & eligibility columns, `job_discovery_tasks` queue, `scheduler_runs`, `claim_next_discovery_task` RPC, and `Asia/Kolkata` 08:00 scheduler defaults)
 5. **Superadmin Panel (`/admin`)**:
    - Opens directly at `/admin` without requiring user-account creation or login.
    - For production security, protect `/admin` at your network/deployment edge (for example, Vercel Deployment Protection or Cloudflare Access).
@@ -92,14 +93,33 @@ npm run dev
 
 ## 4. Deployment
 
-### Next.js App (Vercel)
-1. Push repository to GitHub (private).
-2. Import into Vercel, set all environment variables from `.env.example`, and set `NEXT_PUBLIC_APP_URL` to your production Vercel URL.
-3. In Superadmin -> Telegram Config, click **Save Configuration** and **Register Webhook**.
+### Next.js App & Vercel Cron (Mandatory Daily Automation)
+1. Push repository to GitHub (private) and import into Vercel.
+2. Set all required environment variables from `.env.example` in **Vercel Project Settings -> Environment Variables**, including:
+   - `NEXT_PUBLIC_APP_URL` (e.g. `https://benzwelljobhunter.vercel.app`)
+   - `CRON_SECRET` (random 32+ char hex secret — Vercel Cron sends `Authorization: Bearer $CRON_SECRET` automatically)
+   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_ENCRYPTION_KEY`
+3. **`vercel.json` Cron Schedule & Plan Compatibility:**
+   - Primary daily search & Telegram report: **`/api/cron/daily-job-search` at `30 2 * * *`** (`08:00 AM Asia/Kolkata / IST`, `02:30 UTC`).
+   - Missed-run catch-up & failed-retry sweep: **`/api/cron/retry-and-catchup` at `0 8 * * *`** (`01:30 PM Asia/Kolkata / IST`, `08:00 UTC`).
+   - **Vercel Hobby vs Pro Note:** Vercel Hobby supports up to **2 Cron Jobs** running at most **once per day** (with up to ±59m invocation window and up to 60s function `maxDuration`). Both crons in `vercel.json` stay within Hobby limits. For strict exact-minute precision and high-volume parallel queue workers (>20 users/run), upgrade to Vercel Pro or deploy the companion **Cloudflare Worker** below.
+   - Confirm active crons after deploying under **Vercel Dashboard -> Settings -> Cron Jobs** and monitor live runs under **Superadmin (`/admin`) -> Automation & Discovery**.
+4. In Superadmin -> **Telegram Config**, click **Save Configuration** and **Register Webhook**.
 
-### Cloudflare Worker (Daily Scheduler & Queue)
+### Cloudflare Worker (Optional External Scheduler & Durable Queue)
+If you host on Vercel Hobby and want sub-minute precision or high-concurrency background queue processing:
 ```bash
 cd cloudflare-worker
+npx wrangler queues create benzwell-job-tasks
+npx wrangler queues create benzwell-job-tasks-dlq
+npx wrangler secret put WORKER_SHARED_SECRET   # Must match Vercel CRON_SECRET or WORKER_SHARED_SECRET
+npx wrangler deploy
+```
+
+### Troubleshooting Daily Automation & Job Matching
+- **"Complete Resume & Profile Setup Required" on Scan Jobs Now:** Upload a PDF/DOCX resume in Onboarding or Resume Studio and add target job titles/skills so discovery never runs with blank defaults.
+- **Cron endpoint returns `401 Unauthorized cron trigger`:** Verify `CRON_SECRET` is configured identically in Vercel Environment Variables and redeploy so Vercel injects the Bearer header.
+- **Jobs missing from main feed:** Jobs scoring under `50/100` or failing eligibility (location/experience/excluded/expired) are hidden from the main feed; enable **Show <50% / Filtered** in the Jobs view to inspect filtered results.
 npx wrangler queues create benzwell-job-tasks
 npx wrangler queues create benzwell-job-tasks-dlq
 npx wrangler secret put WORKER_SHARED_SECRET

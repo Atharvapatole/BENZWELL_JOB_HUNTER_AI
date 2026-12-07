@@ -166,8 +166,8 @@ export function AutomationSettingsPanel({
   const [autoApply, setAutoApply] = useState(preferences?.auto_apply_enabled ?? false);
   const [dailyLimit, setDailyLimit] = useState(preferences?.daily_application_limit ?? 10);
   const [minScore, setMinScore] = useState(preferences?.min_match_score ?? 65);
-  const [scheduleTime, setScheduleTime] = useState(preferences?.search_schedule_time ?? "07:00");
-  const [timezone, setTimezone] = useState(preferences?.preferred_timezone ?? "UTC");
+  const [scheduleTime, setScheduleTime] = useState(preferences?.search_schedule_time ?? "08:00");
+  const [timezone, setTimezone] = useState(preferences?.preferred_timezone ?? "Asia/Kolkata");
   const [titlesText, setTitlesText] = useState((preferences?.job_titles || []).join(", "));
   const [skillsText, setSkillsText] = useState((preferences?.skills || []).join(", "));
   const [excludedText, setExcludedText] = useState((preferences?.excluded_companies || []).join(", "));

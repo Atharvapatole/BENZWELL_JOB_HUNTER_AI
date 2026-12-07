@@ -60,7 +60,7 @@ export function DashboardClient() {
         return;
       }
       toast.success(
-        `Scan complete: ${json.summary.discoveredCount} live jobs processed (${json.summary.dreamMatchesCount} dream matches).`
+        `Scan complete: ${json.summary.relevantCount} qualifying matches (${json.summary.dreamMatchesCount} dream companies) out of ${json.summary.discoveredCount} unique listings.`
       );
       await loadOverview();
     } finally {

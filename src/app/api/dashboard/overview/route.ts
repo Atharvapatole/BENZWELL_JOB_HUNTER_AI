@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  DEFAULT_SCHEDULER_CONFIG,
+  getNextScheduledExecution,
+  loadSchedulerConfig,
+} from "@/lib/jobs/scheduler";
+import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ensureUserProfileExists } from "@/lib/supabase/profile";
 
@@ -38,13 +44,25 @@ export async function GET() {
   ]);
 
   const allMatches = matches || [];
+  const qualifyingMatches = allMatches.filter(
+    (m) => (m as { eligible?: boolean }).eligible !== false && m.match_score >= 50
+  );
   const allApps = applications || [];
 
+  const admin = getSupabaseAdminClient();
+  const sched = admin
+    ? await loadSchedulerConfig(admin)
+    : { scheduler: DEFAULT_SCHEDULER_CONFIG, globalPaused: false, globalCfg: {} };
+
+  const schedulerTime = preferences?.search_schedule_time || sched.scheduler.time || "08:00";
+  const schedulerTz = preferences?.preferred_timezone || sched.scheduler.timezone || "Asia/Kolkata";
+  const nextScheduledRunAt = getNextScheduledExecution(schedulerTime, schedulerTz);
+
   const stats = {
-    jobsDiscoveredToday: allMatches.filter((m) => m.created_at >= startIso).length,
-    totalMatchedJobs: allMatches.length,
-    highMatchJobs: allMatches.filter((m) => m.match_score >= 80).length,
-    dreamCompanyJobs: allMatches.filter((m) => m.is_dream_company).length,
+    jobsDiscoveredToday: qualifyingMatches.filter((m) => m.created_at >= startIso).length,
+    totalMatchedJobs: qualifyingMatches.length,
+    highMatchJobs: qualifyingMatches.filter((m) => m.match_score >= 80).length,
+    dreamCompanyJobs: qualifyingMatches.filter((m) => m.is_dream_company).length,
     applicationsToday: allApps.filter((a) => a.application_status === "Applied" && (a.submitted_at || "") >= startIso).length,
     totalApplications: allApps.length,
     appliedCount: allApps.filter((a) => a.application_status === "Applied").length,
@@ -62,7 +80,7 @@ export async function GET() {
     const label = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
     chartSeries.push({
       day: label,
-      discovered: allMatches.filter((m) => m.created_at.slice(0, 10) === dayKey).length,
+      discovered: qualifyingMatches.filter((m) => m.created_at.slice(0, 10) === dayKey).length,
       applied: allApps.filter((a) => (a.submitted_at || a.created_at).slice(0, 10) === dayKey && a.application_status === "Applied").length,
     });
   }
@@ -71,12 +89,18 @@ export async function GET() {
     profile,
     preferences,
     resumes: resumes || [],
-    topMatches: allMatches.slice(0, 8),
+    topMatches: qualifyingMatches.slice(0, 8),
     recentApplications: allApps.slice(0, 10),
     telegram,
     tasks: tasks || [],
     usage: usage || [],
     stats,
     chartSeries,
+    schedulerInfo: {
+      enabled: sched.scheduler.enabled && !sched.globalPaused,
+      time: schedulerTime,
+      timezone: schedulerTz,
+      nextScheduledRunAt,
+    },
   });
 }
