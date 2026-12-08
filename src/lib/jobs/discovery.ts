@@ -15,6 +15,7 @@ import {
   scoreJobMatch,
 } from "./matcher";
 import type { JobPreferences, JobRecord, StructuredResume } from "@/types/database";
+import { ensureInterviewPreparationForJob } from "@/lib/interview/generator";
 
 const ADAPTER_REGISTRY: Record<string, JobSourceAdapter> = {
   remotive: remotiveAdapter,
@@ -523,6 +524,26 @@ export async function runJobDiscoveryForUser(
       .from("job_preferences")
       .update({ last_run_at: new Date().toISOString() })
       .eq("user_id", userId);
+
+    // Non-blocking Interview Coach auto-preparation for top qualifying matches
+    const topQualifyingJobs = matchRows
+      .filter((m) => m.eligible && m.match_score >= 70)
+      .sort((a, b) => b.match_score - a.match_score)
+      .slice(0, 2);
+
+    for (const topMatch of topQualifyingJobs) {
+      try {
+        await ensureInterviewPreparationForJob({
+          admin,
+          userId,
+          jobId: topMatch.job_id,
+          generationSource: "auto_discovery",
+          sendTelegramNotification: false,
+        });
+      } catch {
+        // Non-blocking: discovery must remain resilient if AI interview generation fails
+      }
+    }
 
     const summary: DiscoveryRunSummary = {
       discoveredCount: upsertedJobs.length,

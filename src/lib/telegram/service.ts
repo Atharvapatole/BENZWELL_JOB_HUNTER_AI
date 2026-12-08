@@ -1141,3 +1141,185 @@ function escapeHtml(str: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 }
+
+export type InterviewTelegramNotificationType =
+  | "kit_ready"
+  | "session_completed"
+  | "performance_report"
+  | "interview_reminder"
+  | "weakness_detected"
+  | "recommended_practice";
+
+export async function sendInterviewCoachNotification(params: {
+  admin?: SupabaseClient;
+  userId: string;
+  type: InterviewTelegramNotificationType;
+  payload: {
+    companyName?: string;
+    jobTitle?: string;
+    questionCount?: number;
+    difficulty?: string;
+    sessionTitle?: string;
+    overallScore?: number;
+    weakSkills?: string[];
+    scheduledDate?: string;
+    scheduledTime?: string;
+    timezone?: string;
+    offsetMinutes?: number;
+    locationOrLink?: string | null;
+    reportText?: string;
+  };
+  fetchImpl?: typeof fetch;
+}): Promise<{ ok: boolean; error?: string; skippedReason?: string }> {
+  const admin = params.admin ?? getSupabaseAdminClient();
+  if (!admin) return { ok: false, error: "Supabase admin client unavailable" };
+
+  const [
+    { data: adminCfgRow },
+    { data: userSettings },
+    { data: conn },
+    cfg,
+  ] = await Promise.all([
+    admin
+      .from("admin_settings")
+      .select("setting_value")
+      .eq("setting_key", "interview_coach_config")
+      .maybeSingle(),
+    admin
+      .from("interview_settings")
+      .select("telegram_notifications_enabled")
+      .eq("user_id", params.userId)
+      .maybeSingle(),
+    admin
+      .from("telegram_connections")
+      .select("telegram_chat_id, connected, is_active")
+      .eq("user_id", params.userId)
+      .maybeSingle(),
+    getTelegramConfig(admin),
+  ]);
+
+  const adminCoachCfg = (adminCfgRow?.setting_value as Record<string, unknown> | undefined) || {};
+  if (
+    adminCoachCfg.enabled === false ||
+    adminCoachCfg.telegram_notifications_enabled === false
+  ) {
+    return {
+      ok: false,
+      skippedReason: "Interview Coach Telegram notifications are disabled by Superadmin.",
+    };
+  }
+
+  if (userSettings && userSettings.telegram_notifications_enabled === false) {
+    return {
+      ok: false,
+      skippedReason: "User disabled Interview Coach Telegram notifications.",
+    };
+  }
+
+  const isConnectionActive = Boolean(
+    conn && conn.connected && conn.is_active !== false && conn.telegram_chat_id
+  );
+  if (!cfg.enabled || !cfg.botToken || !isConnectionActive || !conn?.telegram_chat_id) {
+    return {
+      ok: false,
+      skippedReason: "Telegram bot is not configured or user Telegram is not connected.",
+    };
+  }
+
+  const p = params.payload;
+  let message = "";
+
+  switch (params.type) {
+    case "kit_ready":
+      message = [
+        "🎯 <b>Interview Prep Kit Ready</b>",
+        `Role: <b>${escapeHtml(p.jobTitle || "Target Role")}</b>`,
+        `Company: <b>${escapeHtml(p.companyName || "Target Company")}</b>`,
+        `Questions Generated: ${p.questionCount ?? 10} (${escapeHtml(p.difficulty || "Intermediate")})`,
+        "",
+        "Open <b>BENZWELL AI → Interview Coach → Preparation Kits</b> to review questions and start a mock interview.",
+      ].join("\n");
+      break;
+
+    case "session_completed":
+      message = [
+        "🏁 <b>Mock Interview Completed</b>",
+        `Session: <b>${escapeHtml(p.sessionTitle || "Mock Interview")}</b>`,
+        `Practice Score: <b>${p.overallScore ?? 0}/100</b>`,
+        p.weakSkills && p.weakSkills.length > 0
+          ? `Focus Areas: ${p.weakSkills.slice(0, 3).map(escapeHtml).join(", ")}`
+          : "Great momentum — check your detailed rubric breakdown in the dashboard.",
+      ].join("\n");
+      break;
+
+    case "performance_report":
+      message = [
+        "📊 <b>Interview Performance Report</b>",
+        p.reportText ? escapeHtml(p.reportText.slice(0, 1200)) : "Your latest interview analytics are ready in BENZWELL AI Interview Coach.",
+      ].join("\n\n");
+      break;
+
+    case "interview_reminder": {
+      const offsetLabel =
+        p.offsetMinutes && p.offsetMinutes >= 1440
+          ? `${Math.round(p.offsetMinutes / 1440)} day(s)`
+          : p.offsetMinutes && p.offsetMinutes >= 60
+            ? `${Math.round(p.offsetMinutes / 60)} hour(s)`
+            : `${p.offsetMinutes ?? 30} minutes`;
+      message = [
+        "⏰ <b>Upcoming Interview Reminder</b>",
+        `Role: <b>${escapeHtml(p.jobTitle || "Interview")}</b> at <b>${escapeHtml(p.companyName || "Company")}</b>`,
+        `When: ${escapeHtml(p.scheduledDate || "")} ${escapeHtml(p.scheduledTime || "")} (${escapeHtml(p.timezone || "Asia/Kolkata")})`,
+        `Reminder Window: In ~${offsetLabel}`,
+        p.locationOrLink ? `Location / Link: ${escapeHtml(p.locationOrLink)}` : "",
+        "",
+        "Open your Preparation Kit in BENZWELL AI Interview Coach for a quick 10-minute warm-up.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+      break;
+    }
+
+    case "weakness_detected":
+      message = [
+        "🧭 <b>Interview Coach Improvement Alert</b>",
+        `Recurring areas needing reinforcement: ${(p.weakSkills || ["Structured storytelling"]).slice(0, 4).map(escapeHtml).join(", ")}`,
+        "Start a targeted 5-question practice round inside BENZWELL AI Interview Coach.",
+      ].join("\n");
+      break;
+
+    case "recommended_practice":
+      message = [
+        "💡 <b>Recommended Interview Practice</b>",
+        p.reportText
+          ? escapeHtml(p.reportText.slice(0, 1000))
+          : "A short targeted mock interview is ready based on your recent practice history.",
+      ].join("\n");
+      break;
+  }
+
+  const sent = await sendTelegramMessageWithRetry(
+    cfg.botToken,
+    conn.telegram_chat_id,
+    message,
+    "HTML",
+    { fetchImpl: params.fetchImpl }
+  );
+
+  const nowIso = new Date().toISOString();
+  await persistTelegramReportRecord(admin, {
+    user_id: params.userId,
+    report_date: nowIso.slice(0, 10),
+    report_type: `interview_${params.type}`,
+    report_content: message,
+    delivery_status: sent.ok ? "sent" : "failed",
+    telegram_message_id: sent.result?.message_id ? String(sent.result.message_id) : null,
+    error_message: sent.ok ? null : sent.description || "Delivery failed",
+    sent_at: sent.ok ? nowIso : null,
+  });
+
+  if (!sent.ok) {
+    return { ok: false, error: sent.description || "Telegram delivery failed" };
+  }
+  return { ok: true };
+}

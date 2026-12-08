@@ -3,6 +3,7 @@ import { callAiJson } from "@/lib/ai/router";
 import { generateResumePdfBuffer, renderResumeMarkdown } from "@/lib/resume/pdf-generator";
 import { getSupabaseAdminClient, writeAuditLog } from "@/lib/supabase/admin";
 import { ensurePrivateBucketExists } from "@/lib/supabase/storage";
+import { ensureInterviewPreparationForJob } from "@/lib/interview/generator";
 import type {
   ApplicationRecord,
   ApplicationStatus,
@@ -265,6 +266,26 @@ CRITICAL RULES:
     metadata: { jobId: job.id, company: job.company, status: initialStatus },
   });
 
+  // Auto-generate an interview prep kit for prepared applications when enabled
+  try {
+    await ensureInterviewPreparationForJob({
+      admin,
+      userId: params.userId,
+      jobId: job.id,
+      applicationId: appRow.id,
+      companyName: job.company,
+      companyWebsite: job.company_website,
+      jobTitle: job.title,
+      location: job.location,
+      jobDescription: job.description,
+      requiredSkills: job.requirements || [],
+      generationSource: "auto_application",
+      sendTelegramNotification: true,
+    });
+  } catch {
+    // Non-blocking: application preparation still succeeds
+  }
+
   return { application: appRow as ApplicationRecord, created: true, usedAi };
 }
 
@@ -440,6 +461,19 @@ export async function processAutomatedApplicationForMatch(params: {
       event: "application.auto_submitted",
       details: { submittedAt: nowIso, endpoint: officialEndpoint },
     });
+
+    try {
+      await ensureInterviewPreparationForJob({
+        admin,
+        userId: params.userId,
+        jobId: appRecord.job_id,
+        applicationId: appRecord.id,
+        generationSource: "auto_application",
+        sendTelegramNotification: true,
+      });
+    } catch {
+      // Non-blocking
+    }
 
     return {
       status: "Applied",

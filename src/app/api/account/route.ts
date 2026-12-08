@@ -19,6 +19,11 @@ export async function GET() {
     { data: applications },
     { data: telegram },
     { data: reports },
+    { data: interviewPreparations },
+    { data: interviewSessions },
+    { data: interviewSchedules },
+    { data: interviewProgress },
+    { data: interviewSettings },
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).single(),
     supabase.from("resumes").select("*").eq("user_id", user.id),
@@ -27,6 +32,11 @@ export async function GET() {
     supabase.from("applications").select("*, job:jobs(*)").eq("user_id", user.id),
     supabase.from("telegram_connections").select("*").eq("user_id", user.id).maybeSingle(),
     supabase.from("telegram_reports").select("*").eq("user_id", user.id),
+    supabase.from("interview_preparations").select("*").eq("user_id", user.id),
+    supabase.from("interview_sessions").select("*").eq("user_id", user.id),
+    supabase.from("interview_schedules").select("*").eq("user_id", user.id),
+    supabase.from("interview_progress").select("*").eq("user_id", user.id).maybeSingle(),
+    supabase.from("interview_settings").select("*").eq("user_id", user.id).maybeSingle(),
   ]);
 
   const exportPayload = {
@@ -39,6 +49,13 @@ export async function GET() {
     applications,
     telegramConnection: telegram,
     telegramReports: reports,
+    interviewCoach: {
+      preparations: interviewPreparations || [],
+      sessions: interviewSessions || [],
+      schedules: interviewSchedules || [],
+      progress: interviewProgress || null,
+      settings: interviewSettings || null,
+    },
   };
 
   return new NextResponse(JSON.stringify(exportPayload, null, 2), {

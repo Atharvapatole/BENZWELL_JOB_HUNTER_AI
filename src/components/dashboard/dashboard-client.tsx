@@ -6,6 +6,7 @@ import { DashboardShell, type DashboardTab } from "./dashboard-shell";
 import { OverviewPanel, type DashboardOverviewData } from "./overview-panel";
 import { JobsPanel } from "./jobs-panel";
 import { ApplicationsPanel } from "./applications-panel";
+import { InterviewCoachPanel } from "./interview-coach-panel";
 import { TelegramPanel } from "./telegram-panel";
 import {
   AccountSettingsPanel,
@@ -128,6 +129,8 @@ export function DashboardClient() {
       {activeTab === "applications" && (
         <ApplicationsPanel onRefreshDashboard={loadOverview} />
       )}
+
+      {activeTab === "interview" && <InterviewCoachPanel />}
 
       {activeTab === "resume" && (
         <ResumeStudioPanel resumes={data.resumes} onRefresh={loadOverview} />

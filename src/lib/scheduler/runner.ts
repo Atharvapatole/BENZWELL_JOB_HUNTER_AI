@@ -521,6 +521,16 @@ export async function triggerDueScheduledUsers(params?: {
     error_message: errors.length > 0 ? errors.map((e) => `${e.userId}: ${e.error}`).slice(0, 3).join("; ") : null,
   });
 
+  // Deliver due Interview Coach reminders automatically on the same QStash cadence
+  try {
+    const { processDueInterviewReminders } = await import("@/lib/interview/reminders");
+    await processDueInterviewReminders({ admin, now });
+  } catch (remErr) {
+    logSchedulerEvent("warn", "interview_coach.reminder_sweep_failed", {
+      error: remErr instanceof Error ? remErr.message : String(remErr),
+    });
+  }
+
   logSchedulerEvent("info", "scheduler.trigger_sweep_completed", {
     evaluatedUsers: targetSchedules.length,
     dueUsers,

@@ -8,6 +8,7 @@ import {
   Bot,
   CheckCircle2,
   Database,
+  GraduationCap,
   Play,
   Send,
   Settings2,
@@ -23,6 +24,7 @@ import { Badge, Input, Switch } from "@/components/ui/primitives";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { AiProvidersPanel } from "@/components/admin/ai-providers-panel";
 import { AutomationMonitoringPanel } from "@/components/admin/automation-monitoring-panel";
+import { InterviewAdminPanel } from "@/components/admin/interview-admin-panel";
 import { formatRelativeDate } from "@/lib/utils";
 import type { JobSourceConfigRecord, ProviderHealthRecord } from "@/types/database";
 
@@ -101,7 +103,7 @@ const TEST_TARGETS = [
 ];
 
 export function SuperadminConsole() {
-  const [tab, setTab] = useState<"overview" | "automation" | "ai" | "telegram" | "sources" | "users" | "logs" | "tests">("overview");
+  const [tab, setTab] = useState<"overview" | "automation" | "interview" | "ai" | "telegram" | "sources" | "users" | "logs" | "tests">("overview");
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -250,6 +252,7 @@ export function SuperadminConsole() {
   const tabs = [
     { id: "overview", label: "Overview", icon: Activity },
     { id: "automation", label: "QStash & Automation", icon: Play },
+    { id: "interview", label: "Interview Coach", icon: GraduationCap },
     { id: "ai", label: "AI Providers", icon: Bot },
     { id: "telegram", label: "Telegram Config", icon: Send },
     { id: "sources", label: "Job Sources & Limits", icon: Settings2 },
@@ -634,6 +637,8 @@ export function SuperadminConsole() {
         )}
 
         {/* TEST TOOLS */}
+        {tab === "interview" && <InterviewAdminPanel />}
+
         {tab === "tests" && (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {TEST_TARGETS.map((t) => {

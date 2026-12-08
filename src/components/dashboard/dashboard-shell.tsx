@@ -10,6 +10,7 @@ import {
   Building2,
   Cpu,
   FileText,
+  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -33,6 +34,7 @@ export type DashboardTab =
   | "jobs"
   | "dream"
   | "applications"
+  | "interview"
   | "resume"
   | "telegram"
   | "automation"
@@ -45,6 +47,7 @@ const NAV_ITEMS: Array<{ id: DashboardTab; label: string; icon: React.ComponentT
   { id: "jobs", label: "Find Jobs", icon: Search },
   { id: "dream", label: "Dream Companies", icon: Building2 },
   { id: "applications", label: "My Applications", icon: Briefcase },
+  { id: "interview", label: "Interview Coach", icon: GraduationCap },
   { id: "resume", label: "Resume Studio", icon: FileText },
   { id: "telegram", label: "Telegram Notifications", icon: Send },
   { id: "automation", label: "Automation Settings", icon: Sliders },

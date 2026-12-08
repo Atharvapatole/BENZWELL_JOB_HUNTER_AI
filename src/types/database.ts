@@ -415,3 +415,264 @@ export interface JobExecutionLogRecord {
   metadata: Record<string, unknown>;
   created_at: string;
 }
+
+export type InterviewDifficulty = "Beginner" | "Intermediate" | "Advanced" | "Expert";
+
+export type InterviewQuestionCategory =
+  | "hr"
+  | "technical"
+  | "behavioral"
+  | "situational"
+  | "company"
+  | "role"
+  | "experience"
+  | "problem_solving"
+  | "communication"
+  | "leadership";
+
+export type InterviewType =
+  | "mixed"
+  | "technical"
+  | "hr"
+  | "behavioral"
+  | "situational"
+  | "company"
+  | "role"
+  | "problem_solving"
+  | "communication"
+  | "leadership";
+
+export interface CompanyIntelligenceSource {
+  title: string;
+  url: string;
+  retrieved_at: string;
+}
+
+export interface CompanyIntelligence {
+  company_name: string;
+  research_status: "verified" | "partial" | "limited";
+  limitation_note: string | null;
+  verified_facts: {
+    overview: string;
+    industry: string;
+    business_model: string;
+    products_services: string[];
+    mission_values: string;
+    recent_developments: string[];
+  };
+  ai_preparation_suggestions: {
+    role_summary: string;
+    possible_interview_topics: string[];
+    role_specific_focus_areas: string[];
+  };
+  sources: CompanyIntelligenceSource[];
+  retrieved_at: string;
+}
+
+export interface InterviewPreparationRecord {
+  id: string;
+  user_id: string;
+  job_id: string | null;
+  application_id: string | null;
+  resume_id: string | null;
+  company_name: string;
+  job_title: string;
+  location: string | null;
+  difficulty: InterviewDifficulty;
+  generation_source: "manual" | "auto_discovery" | "auto_application";
+  status: "generating" | "ready" | "failed";
+  company_intelligence: CompanyIntelligence;
+  role_analysis: Record<string, unknown>;
+  question_count: number;
+  error_message: string | null;
+  notified_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InterviewQuestionRecord {
+  id: string;
+  user_id: string;
+  preparation_id: string | null;
+  session_id: string | null;
+  order_index: number;
+  category: InterviewQuestionCategory;
+  difficulty: InterviewDifficulty;
+  question_text: string;
+  skill_evaluated: string;
+  why_it_matters: string;
+  suggested_structure: string;
+  relevant_resume_experience: string;
+  sample_answer: string;
+  needs_user_context: boolean;
+  context_prompt: string | null;
+  saved_for_practice: boolean;
+  created_at: string;
+}
+
+export interface InterviewSessionRecord {
+  id: string;
+  user_id: string;
+  preparation_id: string | null;
+  job_id: string | null;
+  title: string;
+  company_name: string;
+  job_title: string;
+  interview_type: InterviewType;
+  difficulty: InterviewDifficulty;
+  mode: "text" | "voice";
+  duration_minutes: number;
+  question_count: number;
+  current_index: number;
+  status: "active" | "paused" | "completed" | "abandoned";
+  focus_weaknesses: string[];
+  overall_score: number | null;
+  technical_score: number | null;
+  communication_score: number | null;
+  behavioral_score: number | null;
+  report_summary: Record<string, unknown>;
+  started_at: string;
+  paused_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StarAnalysisResult {
+  applicable: boolean;
+  situation_present: boolean;
+  task_present: boolean;
+  action_present: boolean;
+  result_present: boolean;
+  missing_components: Array<"Situation" | "Task" | "Action" | "Result">;
+  feedback: string;
+  improved_star_example: string;
+}
+
+export interface InterviewAnswerRecord {
+  id: string;
+  user_id: string;
+  session_id: string;
+  question_id: string;
+  answer_mode: "text" | "voice";
+  answer_text: string;
+  transcript_confidence: number | null;
+  audio_duration_seconds: number | null;
+  retain_audio_consent: boolean;
+  audio_metadata: Record<string, unknown>;
+  saved_improved_answer: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InterviewEvaluationRecord {
+  id: string;
+  user_id: string;
+  session_id: string;
+  question_id: string;
+  answer_id: string;
+  category: string;
+  total_score: number;
+  category_scores: {
+    relevance: number;
+    technical_accuracy: number;
+    clarity: number;
+    communication: number;
+    structure: number;
+    practical_examples: number;
+  };
+  max_weights: {
+    relevance: number;
+    technical_accuracy: number;
+    clarity: number;
+    communication: number;
+    structure: number;
+    practical_examples: number;
+  };
+  strengths: string[];
+  missing_points: string[];
+  improvements: string[];
+  suggested_structure: string;
+  improved_answer: string;
+  next_skills: string[];
+  star_analysis: StarAnalysisResult;
+  disclaimer: string;
+  created_at: string;
+}
+
+export interface InterviewScheduleRecord {
+  id: string;
+  user_id: string;
+  job_id: string | null;
+  preparation_id: string | null;
+  company_name: string;
+  job_title: string;
+  interview_date: string;
+  interview_time: string;
+  timezone: string;
+  scheduled_at_utc: string;
+  interview_type: string;
+  location_or_link: string | null;
+  notes: string | null;
+  status: "Upcoming" | "Completed" | "Rescheduled" | "Cancelled";
+  reminder_offsets_minutes: number[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InterviewReminderRecord {
+  id: string;
+  user_id: string;
+  schedule_id: string;
+  offset_minutes: number;
+  scheduled_for_utc: string;
+  status: "pending" | "sent" | "cancelled" | "failed";
+  idempotency_key: string;
+  retry_count: number;
+  sent_at: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface InterviewProgressRecord {
+  id: string;
+  user_id: string;
+  completed_sessions: number;
+  average_score: number;
+  technical_score: number;
+  communication_score: number;
+  behavioral_score: number;
+  weak_skills: string[];
+  recurring_mistakes: string[];
+  recommended_topics: Array<{ topic: string; reason: string; exercise: string }>;
+  score_history: Array<{ date: string; sessionId: string; title: string; score: number }>;
+  last_session_id: string | null;
+  updated_at: string;
+}
+
+export interface InterviewSettingsRecord {
+  id: string;
+  user_id: string;
+  auto_kit_on_discovery: boolean;
+  auto_kit_on_application: boolean;
+  auto_mock_recommendations: boolean;
+  telegram_notifications_enabled: boolean;
+  preferred_difficulty: InterviewDifficulty;
+  default_question_count: number;
+  preferred_duration_minutes: number;
+  voice_enabled: boolean;
+  retain_audio_consent: boolean;
+  default_reminder_offsets: number[];
+  updated_at: string;
+}
+
+export interface SuperadminInterviewConfig {
+  enabled: boolean;
+  auto_prep_enabled: boolean;
+  default_question_count: number;
+  max_question_count: number;
+  max_session_duration_minutes: number;
+  voice_enabled: boolean;
+  telegram_notifications_enabled: boolean;
+  reminders_enabled: boolean;
+}

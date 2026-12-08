@@ -135,3 +135,15 @@ npx wrangler deploy
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Click **Load unpacked** and select `chrome-extension/`.
 3. Sign in to BENZWELL AI in Chrome, open the extension popup, click **Sync Ready Applications & Profile**, and autofill supported Greenhouse/Lever forms.
+
+---
+
+## 5. BENZWELL AI Interview Coach
+
+- **Migration:** Run `supabase/migrations/008_interview_coach.sql` in the Supabase SQL Editor (after `001`–`007`).
+- **Features:**
+  - **Preparation Kits:** Auto-generated (deduplicated per user & job) on qualifying job discovery/application, or generated manually from any job. Separates verified public company facts/sources from AI prep suggestions.
+  - **Mock Interview Studio:** One-question-at-a-time practice across 10 categories (`hr`, `technical`, `behavioral`, `situational`, `company`, `role`, `experience`, `problem_solving`, `communication`, `leadership`) and 4 difficulties (`Beginner`–`Expert`), supporting both Text Mode and Browser Voice Mode (`SpeechRecognition`/`MediaRecorder` with explicit consent and text fallback).
+  - **Objective Scoring & STAR Method Coach:** Category-weighted 100-point rubric + STAR (`Situation`, `Task`, `Action`, `Result`) missing-component analysis and saved improved answers.
+  - **Interview Calendar & QStash Reminders:** Timezone/DST-safe scheduling with customizable offsets (`24h`, `3h`, `30m`), automatic reminder cancellation on cancel/reschedule, and Telegram notifications delivered via `/api/scheduler/trigger`.
+  - **Superadmin Controls:** Configure global flags, limits, and monitor generation/reminder errors from **Superadmin (`/admin`) -> Interview Coach**.
