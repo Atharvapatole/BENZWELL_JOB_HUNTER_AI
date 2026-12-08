@@ -7,10 +7,12 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   GraduationCap,
   History,
   Info,
+  Languages,
   Mic,
   MicOff,
   Pause,
@@ -23,12 +25,22 @@ import {
   Square,
   Trash2,
   TrendingUp,
+  Volume2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, Input, Select, Switch, Textarea } from "@/components/ui/primitives";
+import { CoachAvatar } from "@/components/dashboard/coach-avatar";
+import { LiveInterviewRoom } from "@/components/dashboard/live-interview-room";
+import {
+  INTERVIEW_LANGUAGES,
+  getLanguageSpec,
+  pickBestSpeechVoice,
+} from "@/lib/interview/languages";
 import type {
+  CoachGender,
+  ExperienceLevel,
   InterviewAnswerRecord,
   InterviewDifficulty,
   InterviewEvaluationRecord,
@@ -41,6 +53,8 @@ import type {
   InterviewSessionRecord,
   InterviewSettingsRecord,
   InterviewType,
+  SetupDifficulty,
+  SetupInterviewType,
   SuperadminInterviewConfig,
 } from "@/types/database";
 
@@ -185,13 +199,25 @@ export function InterviewCoachPanel() {
   const [selectedPrepId, setSelectedPrepId] = useState<string>("");
   const [prepCategoryFilter, setPrepCategoryFilter] = useState<string>("all");
 
+  // Live Pre-Interview Setup state
+  const [liveSession, setLiveSession] = useState<InterviewSessionRecord | null>(null);
+  const [coachGender, setCoachGender] = useState<CoachGender>("female");
+  const [interviewLanguage, setInterviewLanguage] = useState<string>("en");
+  const [customLangBcp, setCustomLangBcp] = useState<string>("");
+  const [setupType, setSetupType] = useState<SetupInterviewType>("General");
+  const [customTopic, setCustomTopic] = useState<string>("");
+  const [expLevel, setExpLevel] = useState<ExperienceLevel>("Intermediate");
+  const [setupDifficulty, setSetupDifficulty] = useState<SetupDifficulty>("Medium");
+  const [setupDuration, setSetupDuration] = useState<number>(15);
+  const [showClassicDrill, setShowClassicDrill] = useState(false);
+
   // Mock Interview Studio state
   const [mockPrepId, setMockPrepId] = useState<string>("");
   const [mockCompany, setMockCompany] = useState("");
   const [mockTitle, setMockTitle] = useState("");
   const [mockType, setMockType] = useState<InterviewType>("mixed");
   const [mockDifficulty, setMockDifficulty] = useState<InterviewDifficulty>("Intermediate");
-  const [mockMode, setMockMode] = useState<"text" | "voice">("text");
+  const [mockMode, setMockMode] = useState<"text" | "voice">("voice");
   const [mockCount, setMockCount] = useState(6);
   const [mockDuration, setMockDuration] = useState(25);
   const [startingSession, setStartingSession] = useState(false);
@@ -251,6 +277,8 @@ export function InterviewCoachPanel() {
         setPrepCount(data.settings.default_question_count || 10);
         setMockDifficulty(data.settings.preferred_difficulty || "Intermediate");
         setMockDuration(data.settings.preferred_duration_minutes || 25);
+        setMockTitle((prev) => prev || data.resumeSummary?.targetRoles?.[0] || data.matchedJobs?.[0]?.job?.title || "");
+        setSetupDuration(data.adminConfig?.default_duration_minutes || 15);
       }
     } finally {
       setLoading(false);
@@ -481,6 +509,74 @@ export function InterviewCoachPanel() {
     }
   }
 
+  function handlePreviewVoice(gender: CoachGender) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      toast.info("Browser speech synthesis unavailable on this device; captions will be shown.");
+      return;
+    }
+    const effectiveLang = customLangBcp.trim() || interviewLanguage;
+    const spec = getLanguageSpec(effectiveLang);
+    const coachName = gender === "female" ? spec.coachNameFemale : spec.coachNameMale;
+    const sampleLine = spec.greetingTemplate({
+      coachName,
+      role: mockTitle.trim() || "Target Role",
+      company: mockCompany.trim() || undefined,
+    });
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(sampleLine);
+    const voices = window.speechSynthesis.getVoices();
+    const picked = pickBestSpeechVoice(voices, effectiveLang, gender);
+    utter.lang = spec.bcp47;
+    if (picked.voice) utter.voice = picked.voice;
+    utter.pitch = picked.recommendedPitch;
+    utter.rate = payload?.adminConfig?.voice_rate ?? 1.0;
+    window.speechSynthesis.speak(utter);
+  }
+
+  async function handleStartLiveInterview() {
+    const roleToUse =
+      mockTitle.trim() ||
+      payload?.resumeSummary?.targetRoles?.[0] ||
+      payload?.matchedJobs?.[0]?.job?.title ||
+      "";
+    if (!roleToUse) {
+      toast.error("Enter your target Job Role or upload a resume first.");
+      return;
+    }
+    const effectiveLang = customLangBcp.trim() || interviewLanguage;
+    setStartingSession(true);
+    stopVoiceCapture();
+    try {
+      const res = await fetch("/api/interview/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          liveMode: true,
+          preparationId: mockPrepId || null,
+          companyName: mockCompany.trim() || undefined,
+          jobTitle: roleToUse,
+          mode: payload?.adminConfig.voice_enabled ? "voice" : "text",
+          durationMinutes: setupDuration,
+          coachGender,
+          language: effectiveLang,
+          experienceLevel: expLevel,
+          setupDifficulty,
+          setupInterviewType: setupType,
+          customTopic: setupType === "Custom" ? customTopic.trim() || null : null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.session) {
+        toast.error(json.error || "Could not launch live AI coach session");
+        return;
+      }
+      setLiveSession(json.session);
+      await loadCoachData();
+    } finally {
+      setStartingSession(false);
+    }
+  }
+
   async function handleStartSession(customOpts?: {
     preparationId?: string;
     companyName?: string;
@@ -533,6 +629,10 @@ export function InterviewCoachPanel() {
       return;
     }
     const json = await res.json();
+    if (Array.isArray(json.session?.conversation_history) && json.session.conversation_history.length > 0) {
+      setLiveSession(json.session);
+      return;
+    }
     const ansMap: Record<string, InterviewAnswerRecord> = {};
     for (const a of (json.answers || []) as InterviewAnswerRecord[]) {
       ansMap[a.question_id] = a;
@@ -745,6 +845,23 @@ export function InterviewCoachPanel() {
 
   return (
     <div className="space-y-6">
+      {liveSession && (
+        <LiveInterviewRoom
+          session={liveSession}
+          adminConfig={adminConfig}
+          priorSessions={sessions}
+          retainAudioConsent={Boolean(settings.retain_audio_consent)}
+          onSessionUpdated={(updated) => {
+            setLiveSession(updated);
+            loadCoachData();
+          }}
+          onExit={() => {
+            setLiveSession(null);
+            loadCoachData();
+          }}
+        />
+      )}
+
       {/* Header & Disabled Notice */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -753,7 +870,7 @@ export function InterviewCoachPanel() {
             BENZWELL AI Interview Coach
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Resume-grounded preparation kits, realistic text/voice mock interviews, STAR coaching & QStash reminders.
+            Realistic Male/Female AI Coach avatar, 13+ languages, live voice/text interviews, STAR coaching & QStash reminders.
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -764,6 +881,9 @@ export function InterviewCoachPanel() {
           ) : (
             <Badge variant="amber">No Resume Uploaded Yet (Add Context Mode)</Badge>
           )}
+          <Button size="sm" onClick={() => setSubTab("studio")}>
+            <Mic className="h-3.5 w-3.5" /> Live Avatar Room
+          </Button>
           <Button size="sm" variant="secondary" onClick={loadCoachData}>
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </Button>
@@ -1284,14 +1404,246 @@ export function InterviewCoachPanel() {
       {subTab === "studio" && (
         <div className="space-y-6">
           {!activeSession ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Configure Mock Interview Session</CardTitle>
-                <CardDescription>
-                  Interactive one-question-at-a-time simulation in Text or Voice mode with rubric grading and STAR coaching
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-6">
+              {/* Pre-Interview Live Avatar & Multilingual Setup */}
+              <Card>
+                <CardHeader>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="flex items-center gap-2">
+                        <Sparkles className="h-5 w-5 text-emerald-500" />
+                        Live Face-to-Face AI Interview Setup
+                      </CardTitle>
+                      <CardDescription>
+                        Choose your animated AI coach, spoken language, experience level, difficulty & duration before entering the virtual interview room
+                      </CardDescription>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setShowClassicDrill((v) => !v)}
+                    >
+                      {showClassicDrill ? "Back to Live Setup" : "Use Classic Text/Prep Drill"}
+                    </Button>
+                  </div>
+                </CardHeader>
+
+                {!showClassicDrill ? (
+                  <CardContent className="space-y-6">
+                    {/* A. Choose Coach Gender + Live Preview */}
+                    <div className="space-y-2">
+                      <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        1. Choose Your AI Interviewer
+                      </label>
+                      <div className="grid gap-4 md:grid-cols-2">
+                        {(["female", "male"] as const).map((g) => {
+                          const spec = getLanguageSpec(customLangBcp.trim() || interviewLanguage);
+                          const cName = g === "female" ? spec.coachNameFemale : spec.coachNameMale;
+                          const selected = coachGender === g;
+                          return (
+                            <div
+                              key={g}
+                              onClick={() => setCoachGender(g)}
+                              className={`cursor-pointer rounded-2xl border p-3 space-y-3 transition ${
+                                selected
+                                  ? "border-emerald-500 bg-emerald-500/5 ring-2 ring-emerald-500/20"
+                                  : "border-slate-200 dark:border-slate-800 hover:border-slate-400"
+                              }`}
+                            >
+                              <CoachAvatar
+                                gender={g}
+                                coachName={cName}
+                                roleTitle={g === "female" ? "Senior Female Interviewer" : "Senior Male Interviewer"}
+                                variant="preview"
+                                liveState={selected ? "READY" : "INITIALIZING"}
+                              />
+                              <div className="flex items-center justify-between px-1">
+                                <div>
+                                  <p className="text-sm font-semibold">
+                                    {g === "female" ? "Female AI Coach" : "Male AI Coach"} ({cName})
+                                  </p>
+                                  <p className="text-[11px] text-slate-500">
+                                    Matched {spec.label} {g} voice & animated avatar
+                                  </p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePreviewVoice(g);
+                                  }}
+                                >
+                                  <Volume2 className="h-3.5 w-3.5" /> Test Voice
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* B & C. Language + Interview Configuration */}
+                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 flex items-center gap-1 mb-1">
+                          <Languages className="h-3.5 w-3.5" /> 2. Interview Language
+                        </label>
+                        <Select
+                          value={interviewLanguage}
+                          onChange={(e) => {
+                            setInterviewLanguage(e.target.value);
+                            setCustomLangBcp("");
+                          }}
+                        >
+                          {INTERVIEW_LANGUAGES.map((l) => (
+                            <option key={l.code} value={l.code}>
+                              {l.label} — {l.nativeLabel}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Other Supported Locale (Optional BCP-47)
+                        </label>
+                        <Input
+                          value={customLangBcp}
+                          onChange={(e) => setCustomLangBcp(e.target.value)}
+                          placeholder="e.g. it-IT, ko-KR, nl-NL"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Interview Type
+                        </label>
+                        <Select
+                          value={setupType}
+                          onChange={(e) => setSetupType(e.target.value as SetupInterviewType)}
+                        >
+                          <option value="General">General</option>
+                          <option value="HR">HR</option>
+                          <option value="Technical">Technical</option>
+                          <option value="Behavioral">Behavioral</option>
+                          <option value="Custom">Custom Focus</option>
+                        </Select>
+                      </div>
+
+                      {setupType === "Custom" && (
+                        <div className="md:col-span-2 lg:col-span-3">
+                          <label className="text-xs font-medium text-slate-500 block mb-1">
+                            Custom Focus Topic
+                          </label>
+                          <Input
+                            value={customTopic}
+                            onChange={(e) => setCustomTopic(e.target.value)}
+                            placeholder="e.g. System Design, React Performance, Product Strategy..."
+                          />
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Experience Level
+                        </label>
+                        <Select
+                          value={expLevel}
+                          onChange={(e) => setExpLevel(e.target.value as ExperienceLevel)}
+                        >
+                          <option value="Fresher">Fresher</option>
+                          <option value="Entry-Level">Entry-Level</option>
+                          <option value="Intermediate">Intermediate</option>
+                          <option value="Experienced">Experienced</option>
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Difficulty
+                        </label>
+                        <Select
+                          value={setupDifficulty}
+                          onChange={(e) => setSetupDifficulty(e.target.value as SetupDifficulty)}
+                        >
+                          <option value="Easy">Easy</option>
+                          <option value="Medium">Medium</option>
+                          <option value="Hard">Hard</option>
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Duration
+                        </label>
+                        <Select
+                          value={String(setupDuration)}
+                          onChange={(e) => setSetupDuration(Number(e.target.value))}
+                        >
+                          <option value="10">10 Minutes</option>
+                          <option value="15">15 Minutes</option>
+                          <option value="30">30 Minutes</option>
+                          <option value="45">45 Minutes</option>
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Target Job Role * (Auto-filled from Resume/Profile)
+                        </label>
+                        <Input
+                          value={mockTitle}
+                          onChange={(e) => setMockTitle(e.target.value)}
+                          placeholder="e.g. Backend Engineer"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Target Company (Optional)
+                        </label>
+                        <Input
+                          value={mockCompany}
+                          onChange={(e) => setMockCompany(e.target.value)}
+                          placeholder="e.g. Stripe"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs font-medium text-slate-500 block mb-1">
+                          Audio Recording Privacy
+                        </label>
+                        <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 h-10 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(settings.retain_audio_consent)}
+                            onChange={(e) =>
+                              handleSaveSettings({ retain_audio_consent: e.target.checked })
+                            }
+                          />
+                          Enable local audio replay consent
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <p className="text-xs text-slate-500">
+                        Opens full-screen meeting room · Voice-only works cleanly without forcing camera · Transcript fallback included.
+                      </p>
+                      <Button
+                        size="lg"
+                        onClick={handleStartLiveInterview}
+                        loading={startingSession}
+                        disabled={!adminConfig.enabled}
+                      >
+                        <Play className="h-4 w-4" /> Start Interview
+                      </Button>
+                    </div>
+                  </CardContent>
+                ) : (
+                  <CardContent className="grid gap-4 md:grid-cols-2">
                 <div>
                   <label className="text-xs font-medium text-slate-500">Start From Prep Kit (Optional)</label>
                   <Select
@@ -1400,11 +1752,13 @@ export function InterviewCoachPanel() {
 
                 <div className="md:col-span-2 flex justify-end">
                   <Button onClick={() => handleStartSession()} loading={startingSession} disabled={!adminConfig.enabled}>
-                    <Play className="h-4 w-4" /> Start Mock Interview
+                    <Play className="h-4 w-4" /> Start Classic Mock Interview
                   </Button>
                 </div>
-              </CardContent>
-            </Card>
+                  </CardContent>
+                )}
+              </Card>
+            </div>
           ) : (
             <div className="space-y-4">
               {/* Session Header Controls */}
@@ -2040,6 +2394,17 @@ export function InterviewCoachPanel() {
                   <div className="flex items-center gap-2">
                     {typeof sess.overall_score === "number" && (
                       <Badge variant={scoreVariant(sess.overall_score)}>{sess.overall_score}/100</Badge>
+                    )}
+                    {sess.status === "completed" && (
+                      <a
+                        href={`/api/interview/sessions/${sess.id}/report-pdf`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs hover:border-emerald-500"
+                        title="Download PDF Report"
+                      >
+                        <Download className="h-3.5 w-3.5" /> PDF
+                      </a>
                     )}
                     <Button size="sm" variant="secondary" onClick={() => handleOpenExistingSession(sess.id)}>
                       {sess.status === "completed" ? "View Report" : "Resume"}

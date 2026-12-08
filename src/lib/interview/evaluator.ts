@@ -243,9 +243,12 @@ export async function evaluateInterviewAnswer(params: {
   >;
   answerText: string;
   resume: StructuredResume | null;
+  language?: string;
+  experienceLevel?: string;
 }): Promise<Omit<InterviewEvaluationRecord, "id" | "user_id" | "session_id" | "question_id" | "answer_id" | "created_at">> {
   const weights = getCategoryEvaluationWeights(params.question.category);
   const isStarApplicable = STAR_CATEGORIES.has(params.question.category);
+  const langLabel = params.language || "en";
 
   const aiRes = await callAiJson(
     {
@@ -261,6 +264,9 @@ Score the candidate's answer strictly up to the MAX WEIGHTS below:
 - communication: max ${weights.communication}
 - structure: max ${weights.structure}
 - practical_examples: max ${weights.practical_examples}
+
+CANDIDATE LEVEL: ${params.experienceLevel || "Intermediate"}
+OUTPUT LANGUAGE CODE: ${langLabel} (Write strengths, missing_points, improvements, suggested_structure, improved_answer, next_skills, and star_analysis feedback strictly in this language!)
 
 CRITICAL EVALUATION RULES:
 1. Do NOT reward long rambling text without substance or missing key facts. Score off-topic or vague answers low.

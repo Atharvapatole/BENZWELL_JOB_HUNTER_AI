@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { decryptSecret } from "@/lib/crypto";
 import type {
   InterviewDifficulty,
   InterviewQuestionCategory,
@@ -38,6 +39,16 @@ export const DEFAULT_SUPERADMIN_INTERVIEW_CONFIG: SuperadminInterviewConfig = {
   voice_enabled: true,
   telegram_notifications_enabled: true,
   reminders_enabled: true,
+  tts_provider: "browser_speech",
+  stt_provider: "browser_speech",
+  avatar_provider: "benzwell_live_2d",
+  default_voice_female: "Natural Female Interviewer",
+  default_voice_male: "Natural Male Interviewer",
+  supported_languages: ["en", "hi", "mr", "es", "fr", "de", "pt", "ar", "ja", "zh", "bn", "ta", "te"],
+  default_duration_minutes: 15,
+  voice_rate: 1.0,
+  voice_pitch: 1.0,
+  preferred_ai_model: "",
 };
 
 export interface EvaluationWeights {
@@ -113,6 +124,10 @@ export async function loadSuperadminInterviewConfig(
       .eq("setting_key", "interview_coach_config")
       .maybeSingle();
     const raw = (data?.setting_value as Record<string, unknown> | undefined) || {};
+    const validTts = ["browser_speech", "elevenlabs", "openai_tts", "custom_tts"];
+    const validStt = ["browser_speech", "groq_whisper", "openai_whisper"];
+    const validAvatar = ["benzwell_live_2d", "heygen_streaming", "d_id_stream", "custom_avatar"];
+
     return {
       enabled: raw.enabled !== false,
       auto_prep_enabled: raw.auto_prep_enabled !== false,
@@ -131,6 +146,34 @@ export async function loadSuperadminInterviewConfig(
       voice_enabled: raw.voice_enabled !== false,
       telegram_notifications_enabled: raw.telegram_notifications_enabled !== false,
       reminders_enabled: raw.reminders_enabled !== false,
+      tts_provider: validTts.includes(String(raw.tts_provider))
+        ? (raw.tts_provider as SuperadminInterviewConfig["tts_provider"])
+        : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.tts_provider,
+      stt_provider: validStt.includes(String(raw.stt_provider))
+        ? (raw.stt_provider as SuperadminInterviewConfig["stt_provider"])
+        : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.stt_provider,
+      avatar_provider: validAvatar.includes(String(raw.avatar_provider))
+        ? (raw.avatar_provider as SuperadminInterviewConfig["avatar_provider"])
+        : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.avatar_provider,
+      default_voice_female:
+        typeof raw.default_voice_female === "string" && raw.default_voice_female.trim()
+          ? raw.default_voice_female.trim()
+          : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.default_voice_female,
+      default_voice_male:
+        typeof raw.default_voice_male === "string" && raw.default_voice_male.trim()
+          ? raw.default_voice_male.trim()
+          : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.default_voice_male,
+      supported_languages: Array.isArray(raw.supported_languages) && raw.supported_languages.length > 0
+        ? (raw.supported_languages as unknown[]).map((x) => String(x)).filter(Boolean)
+        : DEFAULT_SUPERADMIN_INTERVIEW_CONFIG.supported_languages,
+      default_duration_minutes: Math.min(
+        60,
+        Math.max(5, Number(raw.default_duration_minutes) || 15)
+      ),
+      voice_rate: Math.min(1.5, Math.max(0.7, Number(raw.voice_rate) || 1.0)),
+      voice_pitch: Math.min(1.4, Math.max(0.7, Number(raw.voice_pitch) || 1.0)),
+      preferred_ai_model:
+        typeof raw.preferred_ai_model === "string" ? raw.preferred_ai_model.trim() : "",
     };
   } catch {
     return { ...DEFAULT_SUPERADMIN_INTERVIEW_CONFIG };
@@ -190,3 +233,57 @@ export const AnswerEvaluationAiSchema = z.object({
     })
     .optional(),
 });
+
+export interface InterviewVoiceSecrets {
+  tts_api_key: string;
+  stt_api_key: string;
+  avatar_api_key: string;
+  custom_tts_endpoint: string;
+  custom_avatar_endpoint: string;
+}
+
+export function maskSecretValue(secret?: string | null): { configured: boolean; masked: string } {
+  const clean = (secret || "").trim();
+  if (!clean) return { configured: false, masked: "" };
+  if (clean.length <= 8) return { configured: true, masked: "••••••••" };
+  return { configured: true, masked: `${clean.slice(0, 4)}••••${clean.slice(-4)}` };
+}
+
+export async function loadInterviewVoiceSecrets(
+  admin?: SupabaseClient | null
+): Promise<InterviewVoiceSecrets> {
+  const empty: InterviewVoiceSecrets = {
+    tts_api_key: "",
+    stt_api_key: "",
+    avatar_api_key: "",
+    custom_tts_endpoint: "",
+    custom_avatar_endpoint: "",
+  };
+  if (!admin) return empty;
+  try {
+    const { data } = await admin
+      .from("admin_settings")
+      .select("setting_value")
+      .eq("setting_key", "interview_voice_secrets")
+      .maybeSingle();
+    const raw = (data?.setting_value as Record<string, unknown> | undefined) || {};
+    const decode = (v: unknown) => {
+      if (typeof v !== "string" || !v) return "";
+      try {
+        return decryptSecret(v);
+      } catch {
+        return "";
+      }
+    };
+    return {
+      tts_api_key: decode(raw.tts_api_key),
+      stt_api_key: decode(raw.stt_api_key),
+      avatar_api_key: decode(raw.avatar_api_key),
+      custom_tts_endpoint: typeof raw.custom_tts_endpoint === "string" ? raw.custom_tts_endpoint : "",
+      custom_avatar_endpoint:
+        typeof raw.custom_avatar_endpoint === "string" ? raw.custom_avatar_endpoint : "",
+    };
+  } catch {
+    return empty;
+  }
+}

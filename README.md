@@ -140,10 +140,10 @@ npx wrangler deploy
 
 ## 5. BENZWELL AI Interview Coach
 
-- **Migration:** Run `supabase/migrations/008_interview_coach.sql` in the Supabase SQL Editor (after `001`–`007`).
+- **Migrations:** Run `supabase/migrations/008_interview_coach.sql` followed by `supabase/migrations/009_live_avatar_voice_coach.sql` in the Supabase SQL Editor.
 - **Features:**
-  - **Preparation Kits:** Auto-generated (deduplicated per user & job) on qualifying job discovery/application, or generated manually from any job. Separates verified public company facts/sources from AI prep suggestions.
-  - **Mock Interview Studio:** One-question-at-a-time practice across 10 categories (`hr`, `technical`, `behavioral`, `situational`, `company`, `role`, `experience`, `problem_solving`, `communication`, `leadership`) and 4 difficulties (`Beginner`–`Expert`), supporting both Text Mode and Browser Voice Mode (`SpeechRecognition`/`MediaRecorder` with explicit consent and text fallback).
-  - **Objective Scoring & STAR Method Coach:** Category-weighted 100-point rubric + STAR (`Situation`, `Task`, `Action`, `Result`) missing-component analysis and saved improved answers.
-  - **Interview Calendar & QStash Reminders:** Timezone/DST-safe scheduling with customizable offsets (`24h`, `3h`, `30m`), automatic reminder cancellation on cancel/reschedule, and Telegram notifications delivered via `/api/scheduler/trigger`.
-  - **Superadmin Controls:** Configure global flags, limits, and monitor generation/reminder errors from **Superadmin (`/admin`) -> Interview Coach**.
+  - **Pre-Interview Setup & Live Avatar Room:** Choose Male or Female animated AI Interviewer avatar, 13+ spoken interview languages (`English`, `Hindi`, `Marathi`, `Spanish`, `French`, `German`, `Portuguese`, `Arabic`, `Japanese`, `Chinese`, `Bengali`, `Tamil`, `Telugu`), type (`HR`, `Technical`, `Behavioral`, `General`, `Custom`), experience level (`Fresher`–`Experienced`), difficulty (`Easy`–`Hard`), duration (`10`–`45` min), optional camera preview, and voice-first + text-fallback meeting controls.
+  - **Real-Time Lip-Sync & State Machine:** Genuine 2D animated human interviewer with eye blinks, breathing, head nods, and SpeechSynthesis / Web Audio amplitude lip-sync governed by a strict state machine (`INITIALIZING`, `READY`, `COACH_SPEAKING`, `WAITING_FOR_USER`, `USER_SPEAKING`, `TRANSCRIBING`, `AI_THINKING`, `FOLLOW_UP`, `INTERVIEW_COMPLETED`, `ERROR`).
+  - **Conversational AI & PDF Report:** OpenRouter -> Groq -> Gemini dynamic questioning and follow-ups, 6-dimension performance report strictly computed from answered turns, and downloadable PDF export (`/api/interview/sessions/[id]/report-pdf`).
+  - **Preparation Kits, Question Library, Calendar & QStash Reminders:** Auto-generated (deduplicated per user & job) on qualifying job discovery/application, STAR Method Coach, timezone/DST-safe calendar scheduling, and Telegram notifications.
+  - **Superadmin Controls:** Configure global flags, TTS/STT/Avatar providers, server-encrypted API keys (`interview_voice_secrets`), supported languages, voice rate, and monitor generation/reminder errors from **Superadmin (`/admin`) -> Interview Coach**.

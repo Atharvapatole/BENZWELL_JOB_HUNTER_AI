@@ -510,6 +510,40 @@ export interface InterviewQuestionRecord {
   created_at: string;
 }
 
+export type CoachGender = "female" | "male";
+
+export type ExperienceLevel = "Fresher" | "Entry-Level" | "Intermediate" | "Experienced";
+
+export type SetupDifficulty = "Easy" | "Medium" | "Hard";
+
+export type SetupInterviewType = "HR" | "Technical" | "Behavioral" | "General" | "Custom";
+
+export type LiveInterviewState =
+  | "INITIALIZING"
+  | "READY"
+  | "COACH_SPEAKING"
+  | "WAITING_FOR_USER"
+  | "USER_SPEAKING"
+  | "TRANSCRIBING"
+  | "AI_THINKING"
+  | "FOLLOW_UP"
+  | "INTERVIEW_COMPLETED"
+  | "ERROR";
+
+export interface ConversationTurn {
+  id: string;
+  role: "coach" | "user";
+  text: string;
+  language: string;
+  stage: string;
+  questionNumber: number;
+  isFollowUp?: boolean;
+  answerMode?: "text" | "voice";
+  questionId?: string | null;
+  rubricScore?: number | null;
+  timestamp: string;
+}
+
 export interface InterviewSessionRecord {
   id: string;
   user_id: string;
@@ -526,6 +560,17 @@ export interface InterviewSessionRecord {
   current_index: number;
   status: "active" | "paused" | "completed" | "abandoned";
   focus_weaknesses: string[];
+  coach_gender?: CoachGender;
+  language?: string;
+  experience_level?: ExperienceLevel;
+  setup_difficulty?: SetupDifficulty;
+  setup_interview_type?: SetupInterviewType;
+  custom_topic?: string | null;
+  live_state?: LiveInterviewState;
+  interview_stage?: string;
+  current_question_number?: number;
+  conversation_history?: ConversationTurn[];
+  config_snapshot?: Record<string, unknown>;
   overall_score: number | null;
   technical_score: number | null;
   communication_score: number | null;
@@ -666,6 +711,10 @@ export interface InterviewSettingsRecord {
   updated_at: string;
 }
 
+export type TtsProviderType = "browser_speech" | "elevenlabs" | "openai_tts" | "custom_tts";
+export type SttProviderType = "browser_speech" | "groq_whisper" | "openai_whisper";
+export type AvatarProviderType = "benzwell_live_2d" | "heygen_streaming" | "d_id_stream" | "custom_avatar";
+
 export interface SuperadminInterviewConfig {
   enabled: boolean;
   auto_prep_enabled: boolean;
@@ -675,4 +724,14 @@ export interface SuperadminInterviewConfig {
   voice_enabled: boolean;
   telegram_notifications_enabled: boolean;
   reminders_enabled: boolean;
+  tts_provider?: TtsProviderType;
+  stt_provider?: SttProviderType;
+  avatar_provider?: AvatarProviderType;
+  default_voice_female?: string;
+  default_voice_male?: string;
+  supported_languages?: string[];
+  default_duration_minutes?: number;
+  voice_rate?: number;
+  voice_pitch?: number;
+  preferred_ai_model?: string;
 }

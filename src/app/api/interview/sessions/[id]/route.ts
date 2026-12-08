@@ -3,22 +3,32 @@ import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getSupabaseAdminClient, writeAuditLog } from "@/lib/supabase/admin";
 import { recomputeInterviewProgress } from "@/lib/interview/progress";
+import { buildComprehensiveLiveReport } from "@/lib/interview/conversation";
 import { sendInterviewCoachNotification } from "@/lib/telegram/service";
-import type { InterviewEvaluationRecord } from "@/types/database";
+import type {
+  ExperienceLevel,
+  InterviewEvaluationRecord,
+  InterviewQuestionRecord,
+} from "@/types/database";
 
 const sessionPatchSchema = z.object({
   action: z.enum(["pause", "resume", "complete", "abandon", "set_index"]).optional(),
   currentIndex: z.number().int().min(0).optional(),
+  liveState: z
+    .enum([
+      "INITIALIZING",
+      "READY",
+      "COACH_SPEAKING",
+      "WAITING_FOR_USER",
+      "USER_SPEAKING",
+      "TRANSCRIBING",
+      "AI_THINKING",
+      "FOLLOW_UP",
+      "INTERVIEW_COMPLETED",
+      "ERROR",
+    ])
+    .optional(),
 });
-
-const TECHNICAL_CATS = new Set(["technical", "problem_solving", "role"]);
-const COMM_CATS = new Set(["communication", "hr", "company"]);
-const BEH_CATS = new Set(["behavioral", "leadership", "experience", "situational"]);
-
-function avg(nums: number[]): number {
-  if (nums.length === 0) return 0;
-  return Math.round(nums.reduce((a, b) => a + b, 0) / nums.length);
-}
 
 export async function GET(
   _request: Request,
@@ -111,6 +121,9 @@ export async function PATCH(
   if (typeof parsed.data.currentIndex === "number") {
     updates.current_index = parsed.data.currentIndex;
   }
+  if (parsed.data.liveState) {
+    updates.live_state = parsed.data.liveState;
+  }
 
   if (parsed.data.action === "pause") {
     updates.status = "paused";
@@ -120,28 +133,33 @@ export async function PATCH(
     updates.paused_at = null;
   } else if (parsed.data.action === "abandon") {
     updates.status = "abandoned";
+    updates.live_state = "INTERVIEW_COMPLETED";
   } else if (parsed.data.action === "complete") {
-    const { data: evalRows } = await db
-      .from("interview_evaluations")
-      .select("*")
-      .eq("session_id", id)
-      .eq("user_id", user.id);
+    const [{ data: qRows }, { data: evalRows }] = await Promise.all([
+      db
+        .from("interview_questions")
+        .select("*")
+        .eq("session_id", id)
+        .eq("user_id", user.id)
+        .order("order_index", { ascending: true }),
+      db
+        .from("interview_evaluations")
+        .select("*")
+        .eq("session_id", id)
+        .eq("user_id", user.id),
+    ]);
 
     const evals = (evalRows || []) as InterviewEvaluationRecord[];
-    const overall = avg(evals.map((e) => e.total_score));
-    const techScores = evals.filter((e) => TECHNICAL_CATS.has(e.category)).map((e) => e.total_score);
-    const commScores = evals.filter((e) => COMM_CATS.has(e.category)).map((e) => e.total_score);
-    const behScores = evals.filter((e) => BEH_CATS.has(e.category)).map((e) => e.total_score);
-
-    const strengths = Array.from(
-      new Set(evals.flatMap((e) => e.strengths || []).filter(Boolean))
-    ).slice(0, 6);
-    const improvements = Array.from(
-      new Set(evals.flatMap((e) => e.improvements || []).filter(Boolean))
-    ).slice(0, 6);
-    const missingSkills = Array.from(
-      new Set(evals.flatMap((e) => e.next_skills || []).filter(Boolean))
-    ).slice(0, 6);
+    const qs = (qRows || []) as InterviewQuestionRecord[];
+    const fullReport = await buildComprehensiveLiveReport({
+      userId: user.id,
+      language: String(existing.language || "en"),
+      jobTitle: String(existing.job_title || "Target Role"),
+      companyName: String(existing.company_name || ""),
+      experienceLevel: (existing.experience_level || "Intermediate") as ExperienceLevel,
+      questions: qs,
+      evaluations: evals,
+    });
 
     const starApplicable = evals.filter((e) => e.star_analysis?.applicable);
     const starCompleteCount = starApplicable.filter(
@@ -149,17 +167,16 @@ export async function PATCH(
     ).length;
 
     updates.status = "completed";
+    updates.live_state = "INTERVIEW_COMPLETED";
+    updates.interview_stage = "completed";
     updates.completed_at = nowIso;
-    updates.overall_score = overall;
-    updates.technical_score = techScores.length > 0 ? avg(techScores) : overall;
-    updates.communication_score = commScores.length > 0 ? avg(commScores) : overall;
-    updates.behavioral_score = behScores.length > 0 ? avg(behScores) : overall;
+    updates.overall_score = fullReport.overall_score;
+    updates.technical_score = fullReport.technical_score;
+    updates.communication_score = fullReport.communication_score;
+    updates.behavioral_score = fullReport.behavioral_score;
     updates.report_summary = {
-      answered_count: evals.length,
-      overall_score: overall,
-      strengths,
-      priority_improvements: improvements,
-      focus_skills: missingSkills,
+      ...fullReport,
+      priority_improvements: fullReport.weaknesses,
       star_readiness:
         starApplicable.length > 0
           ? `${starCompleteCount}/${starApplicable.length} behavioral answers covered all STAR elements`

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getSupabaseAdminClient, writeAuditLog } from "@/lib/supabase/admin";
 import { generatePersonalizedInterviewQuestions } from "@/lib/interview/generator";
+import { buildOpeningCoachTurn } from "@/lib/interview/conversation";
 import {
   INTERVIEW_CATEGORIES,
   loadSuperadminInterviewConfig,
@@ -17,7 +18,7 @@ const startSessionSchema = z.object({
   preparationId: z.string().uuid().optional().nullable(),
   jobId: z.string().uuid().optional().nullable(),
   title: z.string().trim().max(180).optional(),
-  companyName: z.string().trim().min(1).max(160).optional(),
+  companyName: z.string().trim().max(160).optional(),
   jobTitle: z.string().trim().min(1).max(180).optional(),
   interviewType: z
     .enum([
@@ -36,10 +37,21 @@ const startSessionSchema = z.object({
   difficulty: z
     .enum(["Beginner", "Intermediate", "Advanced", "Expert"])
     .default("Intermediate"),
-  mode: z.enum(["text", "voice"]).default("text"),
-  durationMinutes: z.number().int().min(5).max(120).default(25),
+  mode: z.enum(["text", "voice"]).default("voice"),
+  durationMinutes: z.number().int().min(5).max(120).default(15),
   questionCount: z.number().int().min(1).max(35).default(6),
   focusWeaknesses: z.array(z.string().trim().max(100)).max(8).optional(),
+  liveMode: z.boolean().default(false),
+  coachGender: z.enum(["female", "male"]).default("female"),
+  language: z.string().trim().min(2).max(24).default("en"),
+  experienceLevel: z
+    .enum(["Fresher", "Entry-Level", "Intermediate", "Experienced"])
+    .default("Intermediate"),
+  setupDifficulty: z.enum(["Easy", "Medium", "Hard"]).default("Medium"),
+  setupInterviewType: z
+    .enum(["HR", "Technical", "Behavioral", "General", "Custom"])
+    .default("General"),
+  customTopic: z.string().trim().max(200).optional().nullable(),
 });
 
 export async function POST(request: Request) {
@@ -120,11 +132,14 @@ export async function POST(request: Request) {
     }
   }
 
-  if (!companyName || !jobTitle) {
+  if (!jobTitle) {
     return NextResponse.json(
-      { error: "Provide a Target Role & Company or select a Preparation Kit." },
+      { error: "Provide a Target Job Role (or select a Preparation Kit)." },
       { status: 400 }
     );
+  }
+  if (!companyName) {
+    companyName = "General Practice Interview";
   }
 
   const [{ data: resumeRows }, { data: progressRow }] = await Promise.all([
@@ -146,7 +161,105 @@ export async function POST(request: Request) {
 
   const sessionTitle =
     parsed.data.title ||
-    `${jobTitle} — ${companyName} (${parsed.data.interviewType === "mixed" ? "Full Mock" : parsed.data.interviewType})`;
+    `${jobTitle}${companyName !== "General Practice Interview" ? ` — ${companyName}` : ""} (${parsed.data.liveMode ? parsed.data.setupInterviewType : parsed.data.interviewType === "mixed" ? "Full Mock" : parsed.data.interviewType})`;
+
+  if (parsed.data.liveMode) {
+    const mappedDbType =
+      parsed.data.setupInterviewType === "HR"
+        ? "hr"
+        : parsed.data.setupInterviewType === "Technical"
+          ? "technical"
+          : parsed.data.setupInterviewType === "Behavioral"
+            ? "behavioral"
+            : "mixed";
+    const mappedDbDifficulty =
+      parsed.data.setupDifficulty === "Easy"
+        ? "Beginner"
+        : parsed.data.setupDifficulty === "Hard"
+          ? "Advanced"
+          : "Intermediate";
+    const dynamicMaxQuestions = Math.min(
+      adminConfig.max_question_count || 35,
+      Math.max(4, Math.round(cappedDuration / 2.5))
+    );
+    const openingTurn = buildOpeningCoachTurn({
+      language: parsed.data.language,
+      coachGender: parsed.data.coachGender,
+      jobTitle,
+      companyName: companyName === "General Practice Interview" ? undefined : companyName,
+    });
+
+    const { data: liveSessionRow, error: liveErr } = await db
+      .from("interview_sessions")
+      .insert({
+        user_id: user.id,
+        preparation_id: parsed.data.preparationId ?? null,
+        job_id: jobId,
+        title: sessionTitle,
+        company_name: companyName,
+        job_title: jobTitle,
+        interview_type: mappedDbType,
+        difficulty: mappedDbDifficulty,
+        mode: safeMode,
+        duration_minutes: cappedDuration,
+        question_count: dynamicMaxQuestions,
+        current_index: 0,
+        status: "active",
+        focus_weaknesses: focusWeaknesses,
+        coach_gender: parsed.data.coachGender,
+        language: parsed.data.language,
+        experience_level: parsed.data.experienceLevel,
+        setup_difficulty: parsed.data.setupDifficulty,
+        setup_interview_type: parsed.data.setupInterviewType,
+        custom_topic: parsed.data.customTopic ?? null,
+        live_state: "COACH_SPEAKING",
+        interview_stage: "greeting",
+        current_question_number: 0,
+        conversation_history: [openingTurn],
+        config_snapshot: {
+          coachGender: parsed.data.coachGender,
+          language: parsed.data.language,
+          experienceLevel: parsed.data.experienceLevel,
+          setupDifficulty: parsed.data.setupDifficulty,
+          setupInterviewType: parsed.data.setupInterviewType,
+          customTopic: parsed.data.customTopic ?? null,
+          durationMinutes: cappedDuration,
+          jobTitle,
+          companyName,
+          mode: safeMode,
+        },
+      })
+      .select("*")
+      .single();
+
+    if (liveErr || !liveSessionRow) {
+      return NextResponse.json(
+        { error: liveErr?.message || "Could not start live interview session" },
+        { status: 500 }
+      );
+    }
+
+    await writeAuditLog({
+      userId: user.id,
+      action: "interview.live_session_started",
+      resourceType: "interview_session",
+      resourceId: liveSessionRow.id,
+      metadata: {
+        coachGender: parsed.data.coachGender,
+        language: parsed.data.language,
+        setupInterviewType: parsed.data.setupInterviewType,
+        experienceLevel: parsed.data.experienceLevel,
+        durationMinutes: cappedDuration,
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      session: liveSessionRow,
+      questions: [],
+      openingTurn,
+    });
+  }
 
   // Select matching questions from existing prep kit or generate fresh tailored questions
   let chosenTemplates: Array<{
