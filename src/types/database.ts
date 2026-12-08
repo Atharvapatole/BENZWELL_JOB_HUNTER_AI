@@ -516,7 +516,30 @@ export type ExperienceLevel = "Fresher" | "Entry-Level" | "Intermediate" | "Expe
 
 export type SetupDifficulty = "Easy" | "Medium" | "Hard";
 
-export type SetupInterviewType = "HR" | "Technical" | "Behavioral" | "General" | "Custom";
+export type SetupInterviewType = "HR" | "Technical" | "Behavioral" | "Managerial" | "General" | "Custom";
+
+export type CareerAgentState =
+  | "IDLE"
+  | "LISTENING"
+  | "THINKING"
+  | "SPEAKING"
+  | "SUCCESS"
+  | "ERROR"
+  | "PAUSED";
+
+export type AvatarQualityMode = "high" | "balanced" | "performance";
+
+export interface CareerAgentMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  intent?: string;
+  mood?: "success" | "neutral" | "thinking";
+  suggestedFollowups?: string[];
+  recommendedAction?: string | null;
+  dataUsed?: string[];
+  timestamp: string;
+}
 
 export type LiveInterviewState =
   | "INITIALIZING"
@@ -565,6 +588,7 @@ export interface InterviewSessionRecord {
   experience_level?: ExperienceLevel;
   setup_difficulty?: SetupDifficulty;
   setup_interview_type?: SetupInterviewType;
+  industry?: string | null;
   custom_topic?: string | null;
   live_state?: LiveInterviewState;
   interview_stage?: string;
@@ -708,6 +732,9 @@ export interface InterviewSettingsRecord {
   voice_enabled: boolean;
   retain_audio_consent: boolean;
   default_reminder_offsets: number[];
+  avatar_quality?: AvatarQualityMode;
+  avatar_model_url?: string | null;
+  prefer_2d_fallback?: boolean;
   updated_at: string;
 }
 

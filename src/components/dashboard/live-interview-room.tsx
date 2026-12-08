@@ -26,10 +26,11 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge, Textarea } from "@/components/ui/primitives";
-import { CoachAvatar } from "@/components/dashboard/coach-avatar";
+import { CareerAvatarStage } from "@/components/3d/career-avatar-stage";
 import { getCoachDisplayName } from "@/lib/interview/conversation";
 import { getLanguageSpec, pickBestSpeechVoice } from "@/lib/interview/languages";
 import type {
+  CareerAgentState,
   CoachGender,
   ConversationTurn,
   InterviewSessionRecord,
@@ -946,20 +947,25 @@ export function LiveInterviewRoom({
             </div>
           )}
 
-          {/* Avatar Stage */}
+          {/* Avatar Stage (Three.js 3D Avatar with Automatic 2D Safe Fallback) */}
           <div className="relative mx-auto w-full max-w-4xl">
-            <CoachAvatar
+            <CareerAvatarStage
+              agentState={
+                liveState === "COACH_SPEAKING" || liveState === "FOLLOW_UP"
+                  ? ("SPEAKING" as CareerAgentState)
+                  : liveState === "USER_SPEAKING"
+                    ? "LISTENING"
+                    : liveState === "AI_THINKING" || liveState === "TRANSCRIBING"
+                      ? "THINKING"
+                      : liveState === "ERROR"
+                        ? "ERROR"
+                        : "IDLE"
+              }
               gender={coachGender}
               coachName={coachName}
               roleTitle={`${session.setup_interview_type || "AI"} Interviewer`}
-              liveState={liveState}
-              mouthLevel={mouthLevel}
-              variant="stage"
-              providerLabel={
-                adminConfig.tts_provider && adminConfig.tts_provider !== "browser_speech"
-                  ? `Voice: ${adminConfig.tts_provider}`
-                  : "Live Browser Speech + Lip-Sync"
-              }
+              mouthOpenness={mouthLevel}
+              heightClassName="h-[360px] sm:h-[430px] lg:h-[470px]"
             />
 
             {/* Optional Self-View Camera PiP (only when user explicitly enables camera) */}

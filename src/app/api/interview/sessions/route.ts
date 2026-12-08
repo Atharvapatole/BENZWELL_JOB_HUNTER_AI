@@ -49,8 +49,9 @@ const startSessionSchema = z.object({
     .default("Intermediate"),
   setupDifficulty: z.enum(["Easy", "Medium", "Hard"]).default("Medium"),
   setupInterviewType: z
-    .enum(["HR", "Technical", "Behavioral", "General", "Custom"])
+    .enum(["HR", "Technical", "Behavioral", "Managerial", "General", "Custom"])
     .default("General"),
+  industry: z.string().trim().max(120).optional().nullable(),
   customTopic: z.string().trim().max(200).optional().nullable(),
 });
 
@@ -171,7 +172,9 @@ export async function POST(request: Request) {
           ? "technical"
           : parsed.data.setupInterviewType === "Behavioral"
             ? "behavioral"
-            : "mixed";
+            : parsed.data.setupInterviewType === "Managerial"
+              ? "leadership"
+              : "mixed";
     const mappedDbDifficulty =
       parsed.data.setupDifficulty === "Easy"
         ? "Beginner"
@@ -211,6 +214,7 @@ export async function POST(request: Request) {
         experience_level: parsed.data.experienceLevel,
         setup_difficulty: parsed.data.setupDifficulty,
         setup_interview_type: parsed.data.setupInterviewType,
+        industry: parsed.data.industry ?? null,
         custom_topic: parsed.data.customTopic ?? null,
         live_state: "COACH_SPEAKING",
         interview_stage: "greeting",

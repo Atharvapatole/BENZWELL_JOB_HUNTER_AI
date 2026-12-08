@@ -85,6 +85,7 @@ function mapSetupCategoryToQuestionCategory(
   if (setupType === "HR") return "hr";
   if (setupType === "Technical") return qIndex % 2 === 0 ? "technical" : "problem_solving";
   if (setupType === "Behavioral") return qIndex % 2 === 0 ? "behavioral" : "leadership";
+  if (setupType === "Managerial") return qIndex % 2 === 0 ? "leadership" : "situational";
   const cycle: InterviewQuestionCategory[] = [
     "experience",
     "technical",

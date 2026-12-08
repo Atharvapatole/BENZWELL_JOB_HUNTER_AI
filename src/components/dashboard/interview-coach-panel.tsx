@@ -1528,6 +1528,7 @@ export function InterviewCoachPanel() {
                           <option value="HR">HR</option>
                           <option value="Technical">Technical</option>
                           <option value="Behavioral">Behavioral</option>
+                          <option value="Managerial">Managerial</option>
                           <option value="Custom">Custom Focus</option>
                         </Select>
                       </div>
