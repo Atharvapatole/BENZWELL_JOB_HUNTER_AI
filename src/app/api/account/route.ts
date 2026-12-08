@@ -24,7 +24,6 @@ export async function GET() {
     { data: interviewSchedules },
     { data: interviewProgress },
     { data: interviewSettings },
-    { data: careerAgentConversations },
   ] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).single(),
     supabase.from("resumes").select("*").eq("user_id", user.id),
@@ -38,7 +37,6 @@ export async function GET() {
     supabase.from("interview_schedules").select("*").eq("user_id", user.id),
     supabase.from("interview_progress").select("*").eq("user_id", user.id).maybeSingle(),
     supabase.from("interview_settings").select("*").eq("user_id", user.id).maybeSingle(),
-    supabase.from("career_agent_conversations").select("*").eq("user_id", user.id),
   ]);
 
   const exportPayload = {
@@ -58,7 +56,6 @@ export async function GET() {
       progress: interviewProgress || null,
       settings: interviewSettings || null,
     },
-    careerAgentConversations: careerAgentConversations || [],
   };
 
   return new NextResponse(JSON.stringify(exportPayload, null, 2), {

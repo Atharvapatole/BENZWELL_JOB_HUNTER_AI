@@ -25,12 +25,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Badge, Textarea } from "@/components/ui/primitives";
-import { CareerAvatarStage } from "@/components/3d/career-avatar-stage";
+import { Badge, Select, Textarea } from "@/components/ui/primitives";
+import { HumanAvatarStage } from "@/components/3d/human-avatar-stage";
 import { getCoachDisplayName } from "@/lib/interview/conversation";
 import { getLanguageSpec, pickBestSpeechVoice } from "@/lib/interview/languages";
+import { computeVisemeFromFrequencyBins } from "@/lib/interview/speech-driver";
 import type {
-  CareerAgentState,
+  AvatarQualityMode,
   CoachGender,
   ConversationTurn,
   InterviewSessionRecord,
@@ -93,6 +94,9 @@ export function LiveInterviewRoom({
       : initialSession.live_state || "READY"
   );
   const [mouthLevel, setMouthLevel] = useState(0);
+  const [mouthWide, setMouthWide] = useState(0.2);
+  const [avatarQuality, setAvatarQuality] = useState<AvatarQualityMode>("balanced");
+  const [prefer2d, setPrefer2d] = useState(false);
   const [showSidePanel, setShowSidePanel] = useState(true);
   const [showTextBox, setShowTextBox] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -260,6 +264,7 @@ export function LiveInterviewRoom({
           lipAnimRef.current = null;
         }
         setMouthLevel(0);
+        setMouthWide(0);
         setLiveState((prev) =>
           prev === "INTERVIEW_COMPLETED" ? "INTERVIEW_COMPLETED" : "WAITING_FOR_USER"
         );
@@ -305,8 +310,9 @@ export function LiveInterviewRoom({
               const updateFromAnalyser = () => {
                 if (speechIdRef.current !== mySpeechId || audio.paused || audio.ended) return;
                 analyser.getByteFrequencyData(bins);
-                const avgAmp = bins.reduce((a, b) => a + b, 0) / Math.max(1, bins.length * 140);
-                setMouthLevel(Math.min(1, avgAmp));
+                const v = computeVisemeFromFrequencyBins(bins);
+                setMouthLevel(v.openness);
+                setMouthWide(v.wide);
                 lipAnimRef.current = window.requestAnimationFrame(updateFromAnalyser);
               };
               lipAnimRef.current = window.requestAnimationFrame(updateFromAnalyser);
@@ -370,6 +376,7 @@ export function LiveInterviewRoom({
             ? 0.72 + Math.sin(performance.now() * 0.025) * 0.25
             : 0.35 + Math.abs(Math.sin(performance.now() * 0.015)) * 0.45;
         setMouthLevel(Math.max(0.15, Math.min(1, syllable)));
+        setMouthWide(Math.max(0.1, Math.min(0.85, 0.35 + Math.cos(performance.now() * 0.017) * 0.35)));
         lipAnimRef.current = window.requestAnimationFrame(animateSpeechEnvelope);
       };
 
@@ -947,25 +954,23 @@ export function LiveInterviewRoom({
             </div>
           )}
 
-          {/* Avatar Stage (Three.js 3D Avatar with Automatic 2D Safe Fallback) */}
+          {/* 3D Human Interviewer Stage (Distinct Male & Female Models + Auto 2D Fallback) */}
           <div className="relative mx-auto w-full max-w-4xl">
-            <CareerAvatarStage
-              agentState={
-                liveState === "COACH_SPEAKING" || liveState === "FOLLOW_UP"
-                  ? ("SPEAKING" as CareerAgentState)
-                  : liveState === "USER_SPEAKING"
-                    ? "LISTENING"
-                    : liveState === "AI_THINKING" || liveState === "TRANSCRIBING"
-                      ? "THINKING"
-                      : liveState === "ERROR"
-                        ? "ERROR"
-                        : "IDLE"
-              }
+            <HumanAvatarStage
               gender={coachGender}
               coachName={coachName}
               roleTitle={`${session.setup_interview_type || "AI"} Interviewer`}
+              liveState={liveState}
               mouthOpenness={mouthLevel}
-              heightClassName="h-[360px] sm:h-[430px] lg:h-[470px]"
+              mouthWide={mouthWide}
+              variant="stage"
+              quality={avatarQuality}
+              prefer2d={prefer2d}
+              providerLabel={
+                adminConfig.tts_provider && adminConfig.tts_provider !== "browser_speech"
+                  ? `3D Human · ${adminConfig.tts_provider}`
+                  : "3D Human · Live Voice & Lip-Sync"
+              }
             />
 
             {/* Optional Self-View Camera PiP (only when user explicitly enables camera) */}
@@ -1068,6 +1073,27 @@ export function LiveInterviewRoom({
                 />
                 Consent to retain local audio replay
               </label>
+              <div>
+                <label className="text-slate-400 block mb-1">3D Human Render Mode</label>
+                <Select
+                  className="h-8 bg-slate-950 border-slate-700 text-slate-100 text-xs"
+                  value={prefer2d ? "2d" : avatarQuality}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "2d") {
+                      setPrefer2d(true);
+                    } else {
+                      setPrefer2d(false);
+                      setAvatarQuality(v as AvatarQualityMode);
+                    }
+                  }}
+                >
+                  <option value="high">3D Human High</option>
+                  <option value="balanced">3D Human Balanced</option>
+                  <option value="performance">3D Human Eco</option>
+                  <option value="2d">2D Fallback Mode</option>
+                </Select>
+              </div>
             </div>
           )}
         </div>

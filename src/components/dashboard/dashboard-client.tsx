@@ -6,7 +6,6 @@ import { DashboardShell, type DashboardTab } from "./dashboard-shell";
 import { OverviewPanel, type DashboardOverviewData } from "./overview-panel";
 import { JobsPanel } from "./jobs-panel";
 import { ApplicationsPanel } from "./applications-panel";
-import { CareerAgent3DPanel } from "./career-agent-3d-panel";
 import { InterviewCoachPanel } from "./interview-coach-panel";
 import { TelegramPanel } from "./telegram-panel";
 import {
@@ -115,8 +114,6 @@ export function DashboardClient() {
           onNavigate={setActiveTab}
         />
       )}
-
-      {activeTab === "agent" && <CareerAgent3DPanel onNavigateTab={setActiveTab} />}
 
       {(activeTab === "jobs" || activeTab === "hunter" || activeTab === "dream") && (
         <JobsPanel

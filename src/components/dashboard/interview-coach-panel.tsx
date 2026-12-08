@@ -31,13 +31,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge, Input, Select, Switch, Textarea } from "@/components/ui/primitives";
-import { CoachAvatar } from "@/components/dashboard/coach-avatar";
+import { HumanAvatarStage } from "@/components/3d/human-avatar-stage";
 import { LiveInterviewRoom } from "@/components/dashboard/live-interview-room";
 import {
   INTERVIEW_LANGUAGES,
   getLanguageSpec,
-  pickBestSpeechVoice,
 } from "@/lib/interview/languages";
+import { SpeechVisemeController } from "@/lib/interview/speech-driver";
 import type {
   CoachGender,
   ExperienceLevel,
@@ -210,6 +210,10 @@ export function InterviewCoachPanel() {
   const [setupDifficulty, setSetupDifficulty] = useState<SetupDifficulty>("Medium");
   const [setupDuration, setSetupDuration] = useState<number>(15);
   const [showClassicDrill, setShowClassicDrill] = useState(false);
+  const [previewSpeakingGender, setPreviewSpeakingGender] = useState<CoachGender | null>(null);
+  const [previewMouthLevel, setPreviewMouthLevel] = useState(0);
+  const [previewMouthWide, setPreviewMouthWide] = useState(0);
+  const previewCtrlRef = useRef<SpeechVisemeController | null>(null);
 
   // Mock Interview Studio state
   const [mockPrepId, setMockPrepId] = useState<string>("");
@@ -510,10 +514,6 @@ export function InterviewCoachPanel() {
   }
 
   function handlePreviewVoice(gender: CoachGender) {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      toast.info("Browser speech synthesis unavailable on this device; captions will be shown.");
-      return;
-    }
     const effectiveLang = customLangBcp.trim() || interviewLanguage;
     const spec = getLanguageSpec(effectiveLang);
     const coachName = gender === "female" ? spec.coachNameFemale : spec.coachNameMale;
@@ -522,15 +522,28 @@ export function InterviewCoachPanel() {
       role: mockTitle.trim() || "Target Role",
       company: mockCompany.trim() || undefined,
     });
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(sampleLine);
-    const voices = window.speechSynthesis.getVoices();
-    const picked = pickBestSpeechVoice(voices, effectiveLang, gender);
-    utter.lang = spec.bcp47;
-    if (picked.voice) utter.voice = picked.voice;
-    utter.pitch = picked.recommendedPitch;
-    utter.rate = payload?.adminConfig?.voice_rate ?? 1.0;
-    window.speechSynthesis.speak(utter);
+
+    if (!previewCtrlRef.current) {
+      previewCtrlRef.current = new SpeechVisemeController((frame) => {
+        setPreviewMouthLevel(frame.mouthOpenness);
+        setPreviewMouthWide(frame.mouthWide);
+      });
+    }
+
+    setCoachGender(gender);
+    setPreviewSpeakingGender(gender);
+    previewCtrlRef.current.speak({
+      text: sampleLine,
+      language: effectiveLang,
+      coachGender: gender,
+      rate: payload?.adminConfig?.voice_rate ?? 1.0,
+      ttsProvider: payload?.adminConfig?.tts_provider,
+      onComplete: () => {
+        setPreviewSpeakingGender(null);
+        setPreviewMouthLevel(0);
+      },
+      onFallbackNotice: (msg) => toast.info(msg),
+    });
   }
 
   async function handleStartLiveInterview() {
@@ -1450,12 +1463,20 @@ export function InterviewCoachPanel() {
                                   : "border-slate-200 dark:border-slate-800 hover:border-slate-400"
                               }`}
                             >
-                              <CoachAvatar
+                              <HumanAvatarStage
                                 gender={g}
                                 coachName={cName}
                                 roleTitle={g === "female" ? "Senior Female Interviewer" : "Senior Male Interviewer"}
                                 variant="preview"
-                                liveState={selected ? "READY" : "INITIALIZING"}
+                                liveState={
+                                  previewSpeakingGender === g
+                                    ? "COACH_SPEAKING"
+                                    : selected
+                                      ? "READY"
+                                      : "INITIALIZING"
+                                }
+                                mouthOpenness={previewSpeakingGender === g ? previewMouthLevel : 0}
+                                mouthWide={previewSpeakingGender === g ? previewMouthWide : 0.15}
                               />
                               <div className="flex items-center justify-between px-1">
                                 <div>

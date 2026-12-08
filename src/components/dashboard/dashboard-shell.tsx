@@ -19,7 +19,6 @@ import {
   Settings,
   ShieldAlert,
   Sliders,
-  Sparkles,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -31,7 +30,6 @@ import { cn } from "@/lib/utils";
 
 export type DashboardTab =
   | "overview"
-  | "agent"
   | "hunter"
   | "jobs"
   | "dream"
@@ -45,7 +43,6 @@ export type DashboardTab =
 
 const NAV_ITEMS: Array<{ id: DashboardTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "agent", label: "3D AI Career Agent", icon: Sparkles },
   { id: "hunter", label: "AI Job Hunter", icon: Bot },
   { id: "jobs", label: "Find Jobs", icon: Search },
   { id: "dream", label: "Dream Companies", icon: Building2 },

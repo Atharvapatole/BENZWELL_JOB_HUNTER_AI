@@ -138,14 +138,12 @@ npx wrangler deploy
 
 ---
 
-## 5. BENZWELL AI 3D Career Agent & Interview Coach
+## 5. BENZWELL AI Interview Coach (3D Human Interviewer & Voice System)
 
 - **Migrations:** Run `supabase/migrations/008_interview_coach.sql`, `supabase/migrations/009_live_avatar_voice_coach.sql`, and `supabase/migrations/010_career_agent_3d.sql` in the Supabase SQL Editor.
-- **3D AI Career Agent (`dashboard -> 3D AI Career Agent`):**
-  - **Real-Time Three.js 3D Avatar:** Futuristic holographic metallic/glass digital companion with blinking, breathing, head tracking, 7 animated states (`IDLE`, `LISTENING`, `THINKING`, `SPEAKING`, `SUCCESS`, `ERROR`, `PAUSED`), Web Audio formant/viseme jaw & lip synchronization, replaceable GLB/GLTF morph-target loader, GPU Performance Mode (`high`, `balanced`, `performance`), and automatic WebGL -> 2D Safe Fallback.
-  - **Live Supabase Career Intelligence:** Connected directly to your resume, job matches, missing skills, hiring companies, applications tracker, and daily reports without fabricating contacts or listings.
 - **Features:**
-  - **Pre-Interview Setup & Live Avatar Room:** Choose Male or Female animated AI coach, 13+ spoken interview languages (`English`, `Hindi`, `Marathi`, `Spanish`, `French`, `German`, `Portuguese`, `Arabic`, `Japanese`, `Chinese`, `Bengali`, `Tamil`, `Telugu`), type (`HR`, `Technical`, `Behavioral`, `Managerial`, `General`, `Custom`), industry, experience level (`Fresher`–`Experienced`), difficulty (`Easy`–`Hard`), duration (`10`–`45` min), optional camera preview, and voice-first + text-fallback meeting controls.
+  - **Pre-Interview Setup & 3D Human Avatars:** Choose distinct 3D Male or Female animated Human Interviewer models (distinct anatomy, hair, attire, blinking, head nods, and live voice-preview lip sync), 13+ spoken interview languages (`English`, `Hindi`, `Marathi`, `Spanish`, `French`, `German`, `Portuguese`, `Arabic`, `Japanese`, `Chinese`, `Bengali`, `Tamil`, `Telugu`), type (`HR`, `Technical`, `Behavioral`, `Managerial`, `General`, `Custom`), experience level (`Fresher`–`Experienced`), difficulty (`Easy`–`Hard`), duration (`10`–`45` min), optional camera preview, and voice-first + text-fallback meeting controls.
+  - **Real-Time Lip-Sync & WebGL->2D Fallback:** Articulated 3D human jaw, lips, teeth, tongue, eyelids, and replaceable GLB/VRM blendshape loader driven by SpeechSynthesis boundaries or Web Audio `AnalyserNode` formant amplitude, with automatic 2D fallback if WebGL is disabled.
   - **Real-Time Lip-Sync & State Machine:** Genuine 2D animated human interviewer with eye blinks, breathing, head nods, and SpeechSynthesis / Web Audio amplitude lip-sync governed by a strict state machine (`INITIALIZING`, `READY`, `COACH_SPEAKING`, `WAITING_FOR_USER`, `USER_SPEAKING`, `TRANSCRIBING`, `AI_THINKING`, `FOLLOW_UP`, `INTERVIEW_COMPLETED`, `ERROR`).
   - **Conversational AI & PDF Report:** OpenRouter -> Groq -> Gemini dynamic questioning and follow-ups, 6-dimension performance report strictly computed from answered turns, and downloadable PDF export (`/api/interview/sessions/[id]/report-pdf`).
   - **Preparation Kits, Question Library, Calendar & QStash Reminders:** Auto-generated (deduplicated per user & job) on qualifying job discovery/application, STAR Method Coach, timezone/DST-safe calendar scheduling, and Telegram notifications.
